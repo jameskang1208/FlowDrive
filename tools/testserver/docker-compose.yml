@@ -1,0 +1,28 @@
+# Local test servers for FlowDrive integration tests / manual verification.
+#   ports: sftp 24022, webdav 24080, ftp 24021 (passive 24100-24109), s3 24900
+#   docker compose -f tools/testserver/docker-compose.yml up -d
+# user: test / pass: test   (S3: access key "testkey", secret "testsecret", bucket "bucket")
+services:
+  sftp:
+    image: rclone/rclone:1.68
+    command: serve sftp /data --addr :2022 --user test --pass test
+    ports: ["127.0.0.1:24022:2022"]
+    volumes: ["./data/sftp:/data"]
+  webdav:
+    image: rclone/rclone:1.68
+    command: serve webdav /data --addr :8080 --user test --pass test
+    ports: ["127.0.0.1:24080:8080"]
+    volumes: ["./data/webdav:/data"]
+  ftp:
+    image: rclone/rclone:1.68
+    command: serve ftp /data --addr :2121 --user test --pass test --passive-port 24100-24109 --public-ip 127.0.0.1
+    ports: ["127.0.0.1:24021:2121", "127.0.0.1:24100-24109:24100-24109"]
+    volumes: ["./data/ftp:/data"]
+  s3:
+    image: minio/minio:latest
+    command: server /data --address :9000
+    environment:
+      MINIO_ROOT_USER: testkey
+      MINIO_ROOT_PASSWORD: testsecret
+    ports: ["127.0.0.1:24900:9000"]
+    volumes: ["./data/s3:/data"]

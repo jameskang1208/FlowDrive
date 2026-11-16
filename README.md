@@ -1,0 +1,79 @@
+# FlowDrive
+
+SFTP · WebDAV · FTP/FTPS · S3 호환 저장소를 **로컬 드라이브처럼** 연결하는 트레이(메뉴 막대) 앱.
+Windows · macOS 지원 — 1단계 macOS 완료, 2단계 Windows(WinFsp 마운터) 예정.
+
+- 내려받지 않고 사용: 1 MiB 블록 캐시 + 순차 읽기 선행 읽기 → 큰 동영상도 받으면서 재생
+- 백그라운드 업로드: 저장은 즉시 끝나고 업로드는 큐에서 처리 (전송 화면에서 확인)
+- 끊김 대응: 재시도 · 자동 재연결, 오프라인일 땐 빠르게 실패해서 Finder가 멈추지 않음
+- 이름 바꾸기 · 이동은 서버에서 직접 (SFTP rename, WebDAV MOVE, FTP RNFR/RNTO, S3 copy)
+- SFTP: 비밀번호 / 키(RSA·ECDSA·Ed25519), 서버 지문 확인(TOFU)
+- WebDAV/FTPS: 자체 서명 인증서 허용 옵션, FTP: CP949(EUC-KR) 파일 이름
+- S3: AWS · R2 · B2 · Wasabi · NAVER · NHN · MinIO 프리셋, 8 MiB 멀티파트 업로드
+- 비밀번호는 OS 비밀 저장소에만 (macOS 키체인 / Windows DPAPI), 텔레메트리 없음
+- 한국어 / English
+
+설계와 검증 기록: [docs/DESIGN.md](docs/DESIGN.md) · 스크린샷: [docs/screenshots](docs/screenshots)
+
+![드라이브 목록](docs/screenshots/06-connected.jpg)
+
+## 구조
+
+```
+crates/flowdrive-core       OS 무관 공통 모듈: 백엔드, VFS(캐시·업로드 큐·재연결), 루프백 WebDAV 서버, 설정
+crates/flowdrive-platform   환경 의존 부분만: SecretStore · Mounter · Autostart · reveal
+  ├ src/macos               키체인, NetFS/mount_webdav 마운트, LaunchAgent
+  └ src/windows             DPAPI, Run 키, (WinFsp 마운터: 2단계)
+src-tauri                   앱 셸(공통): 명령, 트레이, 드라이브 수명주기
+ui                          공통 UI (React + TypeScript)
+tools/testserver            검증용 SFTP/WebDAV/FTP/S3 서버 (Docker)
+tools/devbridge             검증용: 실제 백엔드 + UI 를 브라우저로 (Tauri 창 없이)
+tools/make_dmg.sh           Finder 스크립팅 없이 DMG 만들기
+```
+
+macOS 는 드라이버 없이 동작합니다. 드라이브마다 `127.0.0.1` 에만 열리는 WebDAV 서버(무작위 경로 토큰)를
+띄우고, macOS 내장 WebDAV 클라이언트로 `/Volumes/<이름>` 에 마운트합니다(관리자 권한 불필요).
+
+## 빌드
+
+```bash
+pnpm install
+```
+
+```bash
+pnpm tauri build --bundles app && ./tools/make_dmg.sh
+```
+
+아이콘 다시 만들기:
+
+```bash
+python3 assets/make_icon.py && pnpm tauri icon assets/icon.png -o src-tauri/icons
+```
+
+## 검증
+
+```bash
+cargo test -p flowdrive-core
+```
+
+실서버 통합 테스트(4개 프로토콜):
+
+```bash
+docker compose -f tools/testserver/docker-compose.yml up -d
+```
+
+```bash
+FLOWDRIVE_IT=1 cargo test -p flowdrive-core --test integration -- --test-threads=1
+```
+
+UI 를 실제 백엔드에 연결해 브라우저에서 확인(검증 전용 브리지):
+
+```bash
+pnpm build && cargo run -p flowdrive-devbridge -- 4180
+```
+
+macOS 실제 마운트 E2E (`sftp` | `webdav` | `ftp` | `s3`):
+
+```bash
+cargo run -p flowdrive-platform --example mount_e2e -- sftp
+```

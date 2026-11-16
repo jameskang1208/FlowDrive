@@ -1,0 +1,16 @@
+[package]
+name = "flowdrive-devbridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Dev/verification only: serves the real UI bundle in a browser, wired to the real drive backend over HTTP"
+
+[dependencies]
+flowdrive = { path = "../../src-tauri" }
+flowdrive-core = { path = "../../crates/flowdrive-core" }
+flowdrive-platform = { path = "../../crates/flowdrive-platform" }
+serde_json = "1"
+tiny_http = "0.12"
+tokio = { version = "1", features = ["full"] }
+serde = "1"
