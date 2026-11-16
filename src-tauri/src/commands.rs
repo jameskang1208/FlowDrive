@@ -1,0 +1,138 @@
+use crate::AppState;
+use flowdrive_core::config::{DriveConfig, Secrets, Settings};
+use flowdrive_core::s3preset::{S3Preset, PRESETS};
+use flowdrive_core::vfs::Transfer;
+use flowdrive_core::TestResult;
+use flowdrive_platform::PlatformInfo;
+use serde::Serialize;
+use std::sync::atomic::Ordering;
+use tauri::{AppHandle, Manager, State};
+
+type R<T> = Result<T, String>;
+
+#[tauri::command]
+pub fn platform_info(st: State<'_, AppState>) -> PlatformInfo {
+    (st.drives.platform.info)()
+}
+
+#[tauri::command]
+pub fn list_drives(st: State<'_, AppState>) -> Vec<crate::drives::DriveView> {
+    st.drives.list()
+}
+
+#[tauri::command]
+pub fn save_drive(st: State<'_, AppState>, config: DriveConfig, secrets: Option<Secrets>) -> R<DriveConfig> {
+    st.drives.save(config, secrets)
+}
+
+#[tauri::command]
+pub async fn delete_drive(st: State<'_, AppState>, id: String) -> R<()> {
+    st.drives.delete(&id).await
+}
+
+/// `secrets == None` with an existing id uses the stored secrets.
+#[tauri::command]
+pub async fn test_connection(st: State<'_, AppState>, config: DriveConfig, secrets: Option<Secrets>) -> R<TestResult> {
+    let s = match secrets {
+        Some(s) => s,
+        None => st.drives.secrets(&config.id),
+    };
+    if let Err((f, m)) = config.validate() {
+        return Ok(TestResult {
+            ok: false,
+            kind: Some(flowdrive_core::error::ErrorKind::InvalidConfig),
+            message: format!("{f}: {m}"),
+            fingerprint: None,
+            entries: None,
+            elapsed_ms: 0,
+        });
+    }
+    Ok(flowdrive_core::test_connection(&config, &s).await)
+}
+
+#[tauri::command]
+pub async fn connect_drive(st: State<'_, AppState>, id: String) -> R<TestResult> {
+    let d = st.drives.clone();
+    Ok(d.connect(&id).await)
+}
+
+#[tauri::command]
+pub async fn disconnect_drive(st: State<'_, AppState>, id: String) -> R<()> {
+    let d = st.drives.clone();
+    d.disconnect(&id).await
+}
+
+#[tauri::command]
+pub fn reveal_drive(st: State<'_, AppState>, id: String) -> R<()> {
+    let loc = st.drives.location(&id).ok_or("not connected")?;
+    (st.drives.platform.reveal)(std::path::Path::new(&loc));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_transfers(st: State<'_, AppState>) -> Vec<Transfer> {
+    st.drives.transfers()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsView {
+    #[serde(flatten)]
+    settings: Settings,
+    /// Actual OS state (may differ if the user removed the login item).
+    launch_at_login_active: bool,
+    version: &'static str,
+}
+
+#[tauri::command]
+pub fn get_settings(st: State<'_, AppState>) -> SettingsView {
+    let s = st.settings.lock().unwrap().clone();
+    SettingsView { settings: s, launch_at_login_active: st.drives.platform.autostart.is_enabled(), version: env!("CARGO_PKG_VERSION") }
+}
+
+#[tauri::command]
+pub fn save_settings(app: AppHandle, st: State<'_, AppState>, settings: Settings) -> R<()> {
+    st.drives.platform.autostart.set_enabled(settings.launch_at_login)?;
+    st.drives.set_cache_mb(settings.cache_mb);
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    flowdrive_core::config::ConfigStore::new(dir).save_settings(&settings).map_err(|e| e.to_string())?;
+    *st.settings.lock().unwrap() = settings;
+    crate::tray::refresh(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn s3_presets() -> &'static [S3Preset] {
+    PRESETS
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretStatus {
+    has_password: bool,
+    has_passphrase: bool,
+}
+
+#[tauri::command]
+pub fn secret_status(st: State<'_, AppState>, id: String) -> SecretStatus {
+    let s = st.drives.secrets(&id);
+    SecretStatus { has_password: !s.password.is_empty(), has_passphrase: !s.passphrase.is_empty() }
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    begin_quit(app);
+}
+
+/// Unmount everything, let pending uploads finish, then exit.
+pub fn begin_quit(app: AppHandle) {
+    let st = app.state::<AppState>();
+    if st.quitting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let drives = st.drives.clone();
+    tauri::async_runtime::spawn(async move {
+        drives.disconnect_all().await;
+        app.exit(0);
+    });
+}

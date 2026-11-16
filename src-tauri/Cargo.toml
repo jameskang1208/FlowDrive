@@ -1,0 +1,26 @@
+[package]
+name = "flowdrive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "FlowDrive — connect SFTP, WebDAV, FTP and S3 storage as a local drive"
+
+[lib]
+name = "flowdrive_app"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+flowdrive-core = { path = "../crates/flowdrive-core" }
+flowdrive-platform = { path = "../crates/flowdrive-platform" }
+env_logger = "0.11"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
