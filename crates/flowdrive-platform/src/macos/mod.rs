@@ -70,8 +70,39 @@ fn webdav_mounts() -> Vec<(String, String)> {
 }
 
 fn find_mount(url: &str) -> Option<String> {
+    find_in(url, webdav_mounts())
+}
+
+/// `mount` prints the source URL cut to ~90 bytes, so a long (percent-encoded Korean) volume
+/// name never matches in full. `http://127.0.0.1:<port>/<token>/` is unique per drive, so a
+/// listed URL that keeps at least that much and is a prefix of ours is the same mount.
+fn find_in(url: &str, mounts: Vec<(String, String)>) -> Option<String> {
     let want = url.trim_end_matches('/');
-    webdav_mounts().into_iter().find(|(u, _)| u.trim_end_matches('/') == want).map(|(_, m)| m)
+    let base: String = want.split('/').take(4).collect::<Vec<_>>().join("/");
+    mounts
+        .into_iter()
+        .find(|(u, _)| {
+            let u = u.trim_end_matches('/');
+            u == want || (u.len() >= base.len() && u.starts_with(&base) && want.starts_with(u))
+        })
+        .map(|(_, m)| m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_in;
+
+    #[test]
+    fn matches_truncated_mount_source() {
+        let url = "http://127.0.0.1:51037/397fc031d4f7e3bc249b8267/%EB%AF%B8%EB%94%94%EC%96%B4%20%EC%95%84%EC%B9%B4%EC%9D%B4%EB%B8%8C/";
+        let listed = "http://127.0.0.1:51037/397fc031d4f7e3bc249b8267/%EB%AF%B8%EB%94%94%EC%96%B4%20%EC%95%84%E";
+        let other = "http://127.0.0.1:51037/aaaaaaaaaaaaaaaaaaaaaaaa/%EB%AF%B8";
+        let mounts = vec![(other.to_string(), "/Volumes/x".to_string()), (listed.to_string(), "/Volumes/미디어 아카이브".to_string())];
+        assert_eq!(find_in(url, mounts).as_deref(), Some("/Volumes/미디어 아카이브"));
+        // Too short to carry the token: no match.
+        let mounts = vec![("http://127.0.0.1:51037/397f".to_string(), "/Volumes/y".to_string())];
+        assert_eq!(find_in(url, mounts), None);
+    }
 }
 
 async fn run(cmd: &str, args: &[&str], timeout: Duration) -> Result<String> {
