@@ -34,7 +34,7 @@ src-tauri                   앱 셸(공통): 명령, 트레이, 드라이브 수
 ui                          공통 UI (React + TypeScript)
 tools/testserver            검증용 SFTP/WebDAV/FTP/S3 서버 (Docker)
 tools/devbridge             검증용: 실제 백엔드 + UI 를 브라우저로 (Tauri 창 없이)
-tools/make_dmg.sh           Finder 스크립팅 없이 DMG 만들기
+tools/package_macos.sh      서명 · DMG · 공증 · 스테이플 (Finder 스크립팅 없음)
 ```
 
 macOS 는 드라이버 없이 동작합니다. 드라이브마다 `127.0.0.1` 에만 열리는 WebDAV 서버(무작위 경로 토큰)를
@@ -46,9 +46,14 @@ macOS 는 드라이버 없이 동작합니다. 드라이브마다 `127.0.0.1` �
 pnpm install
 ```
 
+배포용(유니버설 · Developer ID 서명 · 공증 · 스테이플) DMG:
+
 ```bash
-pnpm tauri build --bundles app && ./tools/make_dmg.sh
+NOTARY_PROFILE=<notarytool 프로필> tools/package_macos.sh
 ```
+
+`NOTARY_PROFILE` 없이 실행하면 서명만 하고 공증은 건너뜁니다. 프로필은 한 번만 만들면 됩니다:
+`xcrun notarytool store-credentials <프로필> --apple-id <Apple ID> --team-id <팀 ID>`.
 
 아이콘 다시 만들기:
 

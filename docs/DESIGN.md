@@ -137,7 +137,7 @@ Windows · macOS 를 모두 지원한다.
 | 실서버 통합 | Docker: rclone(SFTP·WebDAV·FTP) + MinIO(S3). 접속·잘못된 비밀번호=Auth·호스트 키 TOFU·mkdir·3 MiB 업로드·Range 읽기·이름 변경·비어있지 않은 폴더 삭제 거부·삭제·17 MiB 멀티파트·백그라운드 업로드 | 5/5 통과 |
 | macOS 마운트 E2E | `mount_e2e` × 4 프로토콜: `/Volumes` 마운트 → mkdir·쓰기·5 MiB `cp`+`cmp`·`mv`·`tail -c`·서버 측 NFC 이름/`._` 없음·크기 확인 → 삭제 → 해제 | 4/4 ALL PASS |
 | UI + 실제 백엔드 | 같은 UI 번들을 `tools/devbridge`(실제 `Drives`)에 연결해 브라우저 패널에서 조작 | 아래 시나리오 전부 통과 |
-| 패키징 | `pnpm tauri build --bundles app` + `tools/make_dmg.sh` | `FlowDrive.app` 16.6 MiB(아이콘 포함), DMG 8 MiB, 실행 후 오류 없음 |
+| 패키징 · 서명 | `NOTARY_PROFILE=… tools/package_macos.sh`: 유니버설(arm64+x86_64) 빌드 → Developer ID 서명(hardened runtime, 보안 타임스탬프) → DMG 서명 → 공증 → 스테이플 | 앱 34 MiB, DMG 15 MB. 공증 Accepted, `stapler validate` 통과, `spctl` DMG·앱 모두 `accepted / Notarized Developer ID`, 다운로드 격리 속성을 붙인 사본도 실행 후 오류 없음 |
 
 UI 시나리오: 빈 화면 → 종류 선택 → 필수 항목 검증 → SFTP 첫 연결 지문 확인·신뢰 → 연결 시험(항목 4개) → 저장하고 연결(`/Volumes/사내 NAS`)
 → 40 MiB 저장 0.18 초 반환·서버 사본 `cmp` 일치 → S3 프리셋(NAVER 자동 채움) → 잘못된 비밀 키 = 로그인 실패 표시 → MinIO 연결
