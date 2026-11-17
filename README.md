@@ -15,7 +15,13 @@ Windows · macOS 지원 — 1단계 macOS 완료, 2단계 Windows(WinFsp 마운�
 
 설계와 검증 기록: [docs/DESIGN.md](docs/DESIGN.md) · 스크린샷: [docs/screenshots](docs/screenshots)
 
-![드라이브 목록](docs/screenshots/06-connected.jpg)
+| 드라이브 목록 | 전송 |
+|---|---|
+| ![드라이브 목록](docs/screenshots/05-drives-connected.jpg) | ![전송](docs/screenshots/06-transfers.jpg) |
+| ![연결 시험](docs/screenshots/03-sftp-test-ok.jpg) | ![S3 프리셋](docs/screenshots/04-s3-presets.jpg) |
+
+화면 전체: 01 빈 목록 · 02 종류 선택 · 03 SFTP 연결 시험 · 04 S3 프리셋 · 05 연결됨 · 06 전송 · 07 설정,
+앱 아이콘: [00-app-icon.jpg](docs/screenshots/00-app-icon.jpg)
 
 ## 구조
 
