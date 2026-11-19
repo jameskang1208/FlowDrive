@@ -447,16 +447,19 @@ impl FileSystemContext for FlowFs {
 
     fn set_file_size(&self, context: &Handle, new_size: u64, set_allocation_size: bool, file_info: &mut FileInfo) -> FspResult<()> {
         let mut s = context.state.lock().unwrap();
+        // Truncating to empty ("open + SetLength(0)" saves) needs none of the
+        // old content: don't download it (it may be unreachable offline).
+        let fresh = new_size == 0 && s.write.is_none();
         if set_allocation_size {
             // Allocation is ours to manage; only shrink the file if asked below its size.
             if new_size < s.size {
-                self.ensure_staged(&mut s, false)?;
+                self.ensure_staged(&mut s, fresh)?;
                 s.write.as_ref().unwrap().file.set_len(new_size)?;
                 s.size = new_size;
                 s.dirty = true;
             }
         } else if new_size != s.size || s.write.is_none() {
-            self.ensure_staged(&mut s, false)?;
+            self.ensure_staged(&mut s, fresh)?;
             s.write.as_ref().unwrap().file.set_len(new_size)?;
             s.size = new_size;
             s.dirty = true;
