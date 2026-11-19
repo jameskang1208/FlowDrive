@@ -18,14 +18,19 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 use tokio::sync::mpsc;
+// Same as std's in production; follows the paused clock in tests.
+use tokio::time::Instant;
 
 pub const BLOCK: u64 = 1024 * 1024;
 const META_TTL: Duration = Duration::from_secs(5);
 const OP_TIMEOUT: Duration = Duration::from_secs(20);
 /// While offline: one quick attempt so the file manager never stalls.
 const OFFLINE_TIMEOUT: Duration = Duration::from_secs(3);
+/// While offline: at most one real attempt this often; everything else fails
+/// at once (a single Explorer save is a dozen+ lookups).
+const PROBE_INTERVAL: Duration = Duration::from_secs(3);
 const READ_AHEAD: u64 = 2;
 const MAX_TRANSFERS: usize = 200;
 
@@ -104,6 +109,12 @@ pub struct DriveFs {
     /// no invalidation happened while it was being fetched (otherwise it may
     /// predate a rename/upload and would stay stale for `META_TTL`).
     epoch: AtomicU64,
+    /// Entries dropped by invalidation, kept as "last known" answers for
+    /// when the server cannot be reached (never served while online).
+    stale_meta: Mutex<HashMap<String, Option<Entry>>>,
+    stale_dirs: Mutex<HashMap<String, Vec<Entry>>>,
+    /// Last real attempt while offline (see `PROBE_INTERVAL`).
+    probe: Mutex<Option<Instant>>,
     blocks: Mutex<LruCache<BlockKey, Bytes>>,
     inflight: Mutex<HashSet<BlockKey>>,
     last_read: Mutex<HashMap<String, u64>>,
@@ -141,6 +152,9 @@ impl DriveFs {
             meta: Mutex::new(HashMap::new()),
             dirs: Mutex::new(HashMap::new()),
             epoch: AtomicU64::new(0),
+            stale_meta: Mutex::new(HashMap::new()),
+            stale_dirs: Mutex::new(HashMap::new()),
+            probe: Mutex::new(None),
             blocks: Mutex::new(LruCache::new(blocks)),
             inflight: Mutex::new(HashSet::new()),
             last_read: Mutex::new(HashMap::new()),
@@ -198,6 +212,13 @@ impl DriveFs {
         Fut: Future<Output = Result<T>>,
     {
         let offline = self.status.lock().unwrap().0 == DriveStatus::Offline;
+        if offline {
+            let mut last = self.probe.lock().unwrap();
+            if last.is_some_and(|t| t.elapsed() < PROBE_INTERVAL) {
+                return Err(Error::network("server unreachable (offline)"));
+            }
+            *last = Some(Instant::now());
+        }
         let (attempts, timeout) = if offline { (1, OFFLINE_TIMEOUT) } else { (4, OP_TIMEOUT) };
         let mut delay = Duration::from_millis(500);
         let mut last = Error::network("unreachable");
@@ -213,8 +234,15 @@ impl DriveFs {
                 }
                 Err(e) if e.retryable() => {
                     log::warn!("[{}] retryable error: {e}", self.id);
+                    // Refused / unreachable: nothing is listening, retrying now only
+                    // stalls the file manager. Same if another call already found the
+                    // server gone. (Dropped links and timeouts are retried.)
+                    let give_up = e.kind == ErrorKind::HostUnreachable || (!offline && self.status() == DriveStatus::Offline);
                     last = e;
                     self.backend.reset().await;
+                    if give_up {
+                        break;
+                    }
                     if i + 1 < attempts {
                         self.set_status(DriveStatus::Reconnecting);
                         tokio::time::sleep(delay).await;
@@ -230,8 +258,29 @@ impl DriveFs {
                 }
             }
         }
+        *self.probe.lock().unwrap() = Some(Instant::now());
         self.set_status(DriveStatus::Offline);
         Err(last)
+    }
+
+    /// What we last saw of `p`, however old: the answer while the server is
+    /// unreachable. A name missing from its folder's last listing is
+    /// "not found", so files can be created (queued) offline.
+    fn last_known(&self, p: &str) -> Option<Result<Entry>> {
+        let found = |e: Option<Entry>| e.ok_or_else(|| Error::not_found(p));
+        if let Some((_, e)) = self.meta.lock().unwrap().get(p) {
+            return Some(found(e.clone()));
+        }
+        if let Some(e) = self.stale_meta.lock().unwrap().get(p) {
+            return Some(found(e.clone()));
+        }
+        let (parent, name) = (path::parent(p), path::file_name(p));
+        let listing = self.dirs.lock().unwrap().get(&parent).map(|(_, l)| l.clone()).or_else(|| self.stale_dirs.lock().unwrap().get(&parent).cloned());
+        listing.map(|l| found(l.into_iter().find(|e| e.name == name)))
+    }
+
+    fn last_listing(&self, p: &str) -> Option<Vec<Entry>> {
+        self.dirs.lock().unwrap().get(p).map(|(_, l)| l.clone()).or_else(|| self.stale_dirs.lock().unwrap().get(p).cloned())
     }
 
     fn invalidate(&self, p: &str) {
@@ -239,18 +288,43 @@ impl DriveFs {
         // Bump before clearing: a fetch that checks the epoch under the cache
         // lock either sees the bump or has its insert removed below.
         self.epoch.fetch_add(1, Ordering::SeqCst);
-        self.meta.lock().unwrap().remove(&p);
+        if let Some((_, e)) = self.meta.lock().unwrap().remove(&p) {
+            self.stale_meta.lock().unwrap().insert(p.clone(), e);
+        }
         let mut d = self.dirs.lock().unwrap();
-        d.remove(&path::parent(&p));
-        d.remove(&p);
+        let mut sd = self.stale_dirs.lock().unwrap();
+        for k in [path::parent(&p), p] {
+            if let Some((_, l)) = d.remove(&k) {
+                sd.insert(k, l);
+            }
+        }
     }
 
     fn invalidate_tree(&self, p: &str) {
         let p = path::normalize(p);
         let pre = format!("{}/", p.trim_end_matches('/'));
         self.epoch.fetch_add(1, Ordering::SeqCst);
-        self.meta.lock().unwrap().retain(|k, _| k != &p && !k.starts_with(&pre));
-        self.dirs.lock().unwrap().retain(|k, _| k != &p && !k.starts_with(&pre) && k != &path::parent(&p));
+        let parent = path::parent(&p);
+        {
+            let mut m = self.meta.lock().unwrap();
+            let mut sm = self.stale_meta.lock().unwrap();
+            let gone: Vec<String> = m.keys().filter(|k| *k == &p || k.starts_with(&pre)).cloned().collect();
+            for k in gone {
+                if let Some((_, e)) = m.remove(&k) {
+                    sm.insert(k, e);
+                }
+            }
+        }
+        {
+            let mut d = self.dirs.lock().unwrap();
+            let mut sd = self.stale_dirs.lock().unwrap();
+            let gone: Vec<String> = d.keys().filter(|k| *k == &p || k.starts_with(&pre) || *k == &parent).cloned().collect();
+            for k in gone {
+                if let Some((_, l)) = d.remove(&k) {
+                    sd.insert(k, l);
+                }
+            }
+        }
         self.blocks_for(&p, true);
     }
 
@@ -299,6 +373,13 @@ impl DriveFs {
         }
         let epoch = self.epoch.load(Ordering::SeqCst);
         let r = self.retry(|| self.backend.stat(&p)).await;
+        if let Err(e) = &r {
+            if e.retryable() {
+                if let Some(known) = self.last_known(&p) {
+                    return known;
+                }
+            }
+        }
         let cached = match &r {
             Ok(e) => Some(Some(e.clone())),
             Err(e) if e.kind == ErrorKind::NotFound => Some(None),
@@ -325,7 +406,15 @@ impl DriveFs {
                 let mut attempt = 0;
                 loop {
                     let epoch = self.epoch.load(Ordering::SeqCst);
-                    let l = self.retry(|| self.backend.list(&p)).await?;
+                    let l = match self.retry(|| self.backend.list(&p)).await {
+                        Ok(l) => l,
+                        // Unreachable: show the folder as last seen (plus local changes below).
+                        Err(e) if e.retryable() => match self.last_listing(&p) {
+                            Some(l) => break l,
+                            None => return Err(e),
+                        },
+                        Err(e) => return Err(e),
+                    };
                     let now = Instant::now();
                     let mut m = self.meta.lock().unwrap();
                     let mut d = self.dirs.lock().unwrap();
@@ -684,7 +773,10 @@ impl DriveFs {
                 Ok(()) => break Ok(()),
                 Err(e) if e.retryable() => {
                     log::warn!("[{}] upload {p} failed, will retry: {e}", self.id);
-                    self.set_status(DriveStatus::Reconnecting);
+                    // Keep "offline" (fail-fast lookups); only a connected drive becomes "reconnecting".
+                    if self.status() == DriveStatus::Connected {
+                        self.set_status(DriveStatus::Reconnecting);
+                    }
                     self.update_transfer(tid, |t| {
                         t.state = TransferState::Waiting;
                         t.error = Some(e.message.clone());
@@ -774,10 +866,12 @@ mod tests {
         down: AtomicBool,
         files: Mutex<HashMap<String, Vec<u8>>>,
         list_delay: Mutex<Option<Duration>>,
+        calls: AtomicU64,
     }
 
     impl Flaky {
         fn check(&self) -> Result<()> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
             if self.down.load(Ordering::SeqCst) {
                 Err(Error::new(ErrorKind::HostUnreachable, "connection refused"))
             } else {
@@ -913,6 +1007,56 @@ mod tests {
         assert_eq!(names(slow.await.unwrap().unwrap()), vec!["b.txt"], "in-flight listing returned stale data");
         assert_eq!(names(fs.list("/").await.unwrap()), vec!["b.txt"], "stale listing was cached");
         assert_eq!(fs.stat("/a.txt").await.unwrap_err().kind, ErrorKind::NotFound);
+    }
+
+    /// Regression (Windows 8.4 "save while offline"): once offline, Explorer's
+    /// many lookups must answer instantly from what we last saw (not one
+    /// network attempt each — a save took 30+ s and then failed), and saving
+    /// must go to the upload queue.
+    #[tokio::test(start_paused = true)]
+    async fn offline_save_uses_last_known_metadata() {
+        let server = Arc::new(Flaky::default());
+        server.files.lock().unwrap().insert("/a.txt".into(), b"old".to_vec());
+        let fs = DriveFs::new("off", server.clone(), VfsOptions { read_only: false, cache_mb: 16 }, Arc::new(NoEvents)).unwrap();
+        assert_eq!(fs.list("/").await.unwrap().len(), 1); // the folder was browsed while online
+
+        server.down.store(true, Ordering::SeqCst);
+        tokio::time::sleep(META_TTL * 2).await; // cache expired
+        let t = Instant::now();
+        assert_eq!(fs.stat("/a.txt").await.unwrap().size, 3, "last known entry while the server is gone");
+        assert_eq!(fs.status(), DriveStatus::Offline);
+        assert!(t.elapsed() < Duration::from_millis(100), "connection refused: no retry backoff ({:?})", t.elapsed());
+
+        // A save as Windows does it: lookups, create/overwrite, write, close.
+        let calls = server.calls.load(Ordering::SeqCst);
+        for _ in 0..20 {
+            assert!(fs.stat("/a.txt").await.is_ok());
+            assert_eq!(fs.stat("/new.txt").await.unwrap_err().kind, ErrorKind::NotFound);
+            assert!(fs.list("/").await.unwrap().iter().any(|e| e.name == "a.txt"));
+        }
+        for (p, body) in [("/a.txt", &b"edited offline"[..]), ("/new.txt", &b"created offline"[..])] {
+            let st = fs.open_write(p, true).await.unwrap();
+            std::fs::write(&st.path, body).unwrap();
+            fs.commit(p, st).await.unwrap();
+        }
+        assert!(server.calls.load(Ordering::SeqCst) - calls <= 2, "offline lookups must not each hit the network");
+        assert_eq!(fs.stat("/new.txt").await.unwrap().size, 15);
+
+        // Failing uploads keep the drive "offline" (fast) rather than "reconnecting" (slow retries).
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(fs.status(), DriveStatus::Offline);
+
+        server.down.store(false, Ordering::SeqCst);
+        for _ in 0..120 {
+            if fs.pending_uploads() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert_eq!(fs.pending_uploads(), 0);
+        let f = server.files.lock().unwrap();
+        assert_eq!(f.get("/a.txt").map(|v| v.as_slice()), Some(&b"edited offline"[..]));
+        assert_eq!(f.get("/new.txt").map(|v| v.as_slice()), Some(&b"created offline"[..]));
     }
 
     #[tokio::test]
