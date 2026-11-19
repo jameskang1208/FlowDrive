@@ -12,6 +12,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Shells that don't load the rustup/Homebrew profile have no cargo/pnpm on PATH.
+for d in "${CARGO_HOME:-$HOME/.cargo}/bin" /opt/homebrew/bin /usr/local/bin; do
+  [ -d "$d" ] && case ":$PATH:" in *":$d:"*) ;; *) PATH="$d:$PATH" ;; esac
+done
+export PATH
+for tool in cargo pnpm; do
+  command -v "$tool" >/dev/null || { echo "$tool not found on PATH ($PATH)" >&2; exit 1; }
+done
+
 SIGN_ID="${SIGN_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -1)}"
 [ -n "$SIGN_ID" ] || { echo "No Developer ID Application identity in the keychain." >&2; exit 1; }
 echo "Signing as: $SIGN_ID"
