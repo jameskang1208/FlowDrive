@@ -77,6 +77,18 @@ fn map_sftp(e: russh_sftp::client::error::Error, p: &str) -> Error {
     }
 }
 
+/// I/O on an open remote file. russh-sftp reports a dropped connection as a
+/// generic error ("sender dropped"); treat anything unclassified as a network
+/// failure so uploads wait and retry instead of failing for good.
+fn remote_io(e: std::io::Error) -> Error {
+    let err = Error::classify_io(&e);
+    if err.kind == ErrorKind::Other {
+        Error::network(e)
+    } else {
+        err
+    }
+}
+
 fn entry(name: String, m: &russh_sftp::protocol::FileAttributes) -> Entry {
     Entry {
         name,
@@ -227,11 +239,11 @@ impl RemoteFs for SftpFs {
         let s = self.sftp().await?;
         let fp = self.full(p);
         let mut f = s.open_with_flags(fp.clone(), OpenFlags::READ).await.map_err(|e| map_sftp(e, &fp))?;
-        f.seek(std::io::SeekFrom::Start(offset)).await?;
+        f.seek(std::io::SeekFrom::Start(offset)).await.map_err(remote_io)?;
         let mut buf = vec![0u8; len as usize];
         let mut got = 0;
         while got < buf.len() {
-            let n = f.read(&mut buf[got..]).await?;
+            let n = f.read(&mut buf[got..]).await.map_err(remote_io)?;
             if n == 0 {
                 break;
             }
@@ -257,12 +269,12 @@ impl RemoteFs for SftpFs {
             if n == 0 {
                 break;
             }
-            f.write_all(&buf[..n]).await?;
+            f.write_all(&buf[..n]).await.map_err(remote_io)?;
             sent += n as u64;
             progress(sent.min(size));
         }
-        f.flush().await?;
-        f.shutdown().await?;
+        f.flush().await.map_err(remote_io)?;
+        f.shutdown().await.map_err(remote_io)?;
         Ok(())
     }
 
@@ -310,5 +322,22 @@ impl RemoteFs for SftpFs {
         let total = v.blocks * v.fragment_size;
         let free = v.blocks_avail * v.fragment_size;
         Some((total.saturating_sub(free), Some(free)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression (Windows 8.4 test): a server that dies mid-upload made
+    /// russh-sftp return io "sender dropped" (kind Other); the upload was
+    /// marked failed instead of waiting for the server to come back.
+    #[test]
+    fn dropped_connection_during_file_io_is_retryable() {
+        let e = remote_io(std::io::Error::other("sender dropped"));
+        assert_eq!(e.kind, ErrorKind::Network);
+        assert!(e.retryable());
+        // Real classifications are kept.
+        assert_eq!(remote_io(std::io::Error::from(std::io::ErrorKind::PermissionDenied)).kind, ErrorKind::PermissionDenied);
     }
 }
