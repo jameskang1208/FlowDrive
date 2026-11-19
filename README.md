@@ -1,7 +1,7 @@
 # FlowDrive
 
 SFTP · WebDAV · FTP/FTPS · S3 호환 저장소를 **로컬 드라이브처럼** 연결하는 트레이(메뉴 막대) 앱.
-Windows · macOS 지원 — 1단계 macOS 완료, 2단계 Windows(WinFsp 마운터) 예정 → [Windows 인수인계](docs/HANDOFF-WINDOWS.md).
+Windows · macOS 지원 — 1단계 macOS 완료, 2단계 Windows(WinFsp 마운터) 예정 → [Windows 구현 · 빌드 가이드](docs/WINDOWS.md).
 
 - 내려받지 않고 사용: 1 MiB 블록 캐시 + 순차 읽기 선행 읽기 → 큰 동영상도 받으면서 재생
 - 백그라운드 업로드: 저장은 즉시 끝나고 업로드는 큐에서 처리 (전송 화면에서 확인)
