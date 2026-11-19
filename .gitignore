@@ -5,3 +5,4 @@
 /dist
 .DS_Store
 tools/testserver/data/
+/src-tauri/windows/winfsp.msi
