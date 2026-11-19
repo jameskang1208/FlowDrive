@@ -2,6 +2,7 @@
 
   assets/icon.png        1024x1024 app icon master (macOS grid: 824 px body, soft shadow)
   src-tauri/icons/tray.png  44x44 monochrome template for the menu bar / tray
+  src-tauri/icons/tray-windows.png  32x32 colour tray icon (Windows taskbar, light or dark)
 
     python3 assets/make_icon.py && pnpm tauri icon assets/icon.png -o src-tauri/icons
 
@@ -114,8 +115,17 @@ def tray_icon():
     img.resize((44, 44), Image.LANCZOS).save(ROOT / "src-tauri" / "icons" / "tray.png")
 
 
+def tray_icon_windows():
+    """The app icon scaled down: a template icon is invisible on a dark taskbar."""
+    src = Image.open(ROOT / "assets" / "icon.png").convert("RGBA")
+    # Crop the transparent margin/shadow around the body so the icon fills the slot.
+    body = src.crop((96, 96, 928, 928))
+    body.resize((32, 32), Image.LANCZOS).save(ROOT / "src-tauri" / "icons" / "tray-windows.png")
+
+
 if __name__ == "__main__":
     (ROOT / "src-tauri" / "icons").mkdir(parents=True, exist_ok=True)
     app_icon()
     tray_icon()
+    tray_icon_windows()
     print("icons written")

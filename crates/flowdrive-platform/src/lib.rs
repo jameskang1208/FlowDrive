@@ -34,6 +34,8 @@ pub struct MountInfo {
 pub struct MountRequest<'a> {
     /// Volume name (macOS) or drive letter like `Z:` / empty = automatic (Windows).
     pub mount_point: &'a str,
+    /// The drive's name, shown in Finder / Explorer (volume label on Windows).
+    pub label: &'a str,
     pub fs: Arc<DriveFs>,
     pub server: &'a DavServer,
     pub read_only: bool,
