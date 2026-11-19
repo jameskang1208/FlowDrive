@@ -384,9 +384,12 @@ impl FileSystemContext for FlowFs {
         Ok(context.dir.read(marker, buffer))
     }
 
-    fn rename(&self, context: &Handle, file_name: &U16CStr, new_file_name: &U16CStr, replace_if_exists: bool) -> FspResult<()> {
-        let (from, to) = (core_path(file_name), core_path(new_file_name));
+    fn rename(&self, context: &Handle, _file_name: &U16CStr, new_file_name: &U16CStr, replace_if_exists: bool) -> FspResult<()> {
         let mut s = context.state.lock().unwrap();
+        // On a case-insensitive volume WinFsp hands us the source name
+        // upper-cased ("\E2E\HELLO.TXT"); case-sensitive servers (FTP, S3)
+        // would not find it. The handle keeps the case it was opened with.
+        let (from, to) = (s.path.clone(), core_path(new_file_name));
         // Data written through this handle but not yet committed: commit it
         // first so the rename moves the new content (it is not on the server yet).
         if s.dirty {
