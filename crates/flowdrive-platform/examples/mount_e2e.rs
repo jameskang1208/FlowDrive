@@ -55,7 +55,7 @@ async fn main() {
     println!("server: {}", drive.server.url());
     let info = platform
         .mounter
-        .mount(MountRequest { mount_point: &volume, fs: drive.fs.clone(), server: &drive.server, read_only: false })
+        .mount(MountRequest { mount_point: &volume, label: &volume, fs: drive.fs.clone(), server: &drive.server, read_only: false })
         .await
         .expect("mount");
     println!("mounted at: {}", info.location);

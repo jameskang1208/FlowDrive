@@ -146,7 +146,8 @@ impl Drives {
             cfg.id = uuid::Uuid::new_v4().to_string();
         }
         cfg.name = cfg.name.trim().to_string();
-        if cfg.mount_point.trim().is_empty() {
+        let by_volume = (self.platform.info)().mount_style == "volume";
+        if by_volume && cfg.mount_point.trim().is_empty() {
             cfg.mount_point = cfg.name.clone();
         }
         cfg.validate().map_err(|(f, m)| format!("{f}: {m}"))?;
@@ -190,13 +191,16 @@ impl Drives {
         }
         self.set_state(id, State::Connecting, None);
         let secrets = self.secrets(id);
-        let volume = if cfg.mount_point.trim().is_empty() { cfg.name.clone() } else { cfg.mount_point.clone() };
+        // macOS: volume name (the drive's name if empty). Windows: "Z:" or "" (= pick automatically).
+        let by_volume = (self.platform.info)().mount_style == "volume";
+        let volume = if by_volume && cfg.mount_point.trim().is_empty() { cfg.name.clone() } else { cfg.mount_point.trim().to_string() };
+        let server_name = if by_volume { volume.clone() } else { cfg.name.clone() };
         let r = async {
-            let drive = flowdrive_core::start_drive(&cfg, &secrets, self.cache_mb.load(Ordering::Relaxed), &volume, Arc::new(Sink(self.app.clone()))).await?;
+            let drive = flowdrive_core::start_drive(&cfg, &secrets, self.cache_mb.load(Ordering::Relaxed), &server_name, Arc::new(Sink(self.app.clone()))).await?;
             let mount = self
                 .platform
                 .mounter
-                .mount(MountRequest { mount_point: &volume, fs: drive.fs.clone(), server: &drive.server, read_only: cfg.read_only })
+                .mount(MountRequest { mount_point: &volume, label: &cfg.name, fs: drive.fs.clone(), server: &drive.server, read_only: cfg.read_only })
                 .await
                 .map_err(|m| Error::new(ErrorKind::Other, format!("mount: {m}")))?;
             Ok::<_, Error>(Active { drive, mount })
