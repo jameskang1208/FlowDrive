@@ -100,6 +100,10 @@ pub struct DriveFs {
     stage: tempfile::TempDir,
     meta: Mutex<HashMap<String, (Instant, Option<Entry>)>>,
     dirs: Mutex<HashMap<String, (Instant, Vec<Entry>)>>,
+    /// Bumped by every invalidation. A `stat`/`list` answer is cached only if
+    /// no invalidation happened while it was being fetched (otherwise it may
+    /// predate a rename/upload and would stay stale for `META_TTL`).
+    epoch: AtomicU64,
     blocks: Mutex<LruCache<BlockKey, Bytes>>,
     inflight: Mutex<HashSet<BlockKey>>,
     last_read: Mutex<HashMap<String, u64>>,
@@ -136,6 +140,7 @@ impl DriveFs {
             stage: tempfile::Builder::new().prefix("flowdrive-stage-").tempdir()?,
             meta: Mutex::new(HashMap::new()),
             dirs: Mutex::new(HashMap::new()),
+            epoch: AtomicU64::new(0),
             blocks: Mutex::new(LruCache::new(blocks)),
             inflight: Mutex::new(HashSet::new()),
             last_read: Mutex::new(HashMap::new()),
@@ -231,6 +236,9 @@ impl DriveFs {
 
     fn invalidate(&self, p: &str) {
         let p = path::normalize(p);
+        // Bump before clearing: a fetch that checks the epoch under the cache
+        // lock either sees the bump or has its insert removed below.
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         self.meta.lock().unwrap().remove(&p);
         let mut d = self.dirs.lock().unwrap();
         d.remove(&path::parent(&p));
@@ -240,6 +248,7 @@ impl DriveFs {
     fn invalidate_tree(&self, p: &str) {
         let p = path::normalize(p);
         let pre = format!("{}/", p.trim_end_matches('/'));
+        self.epoch.fetch_add(1, Ordering::SeqCst);
         self.meta.lock().unwrap().retain(|k, _| k != &p && !k.starts_with(&pre));
         self.dirs.lock().unwrap().retain(|k, _| k != &p && !k.starts_with(&pre) && k != &path::parent(&p));
         self.blocks_for(&p, true);
@@ -288,15 +297,18 @@ impl DriveFs {
                 return list.iter().find(|e| e.name == name).cloned().ok_or_else(|| Error::not_found(&p));
             }
         }
+        let epoch = self.epoch.load(Ordering::SeqCst);
         let r = self.retry(|| self.backend.stat(&p)).await;
-        match &r {
-            Ok(e) => {
-                self.meta.lock().unwrap().insert(p.clone(), (Instant::now(), Some(e.clone())));
+        let cached = match &r {
+            Ok(e) => Some(Some(e.clone())),
+            Err(e) if e.kind == ErrorKind::NotFound => Some(None),
+            _ => None,
+        };
+        if let Some(v) = cached {
+            let mut m = self.meta.lock().unwrap();
+            if self.epoch.load(Ordering::SeqCst) == epoch {
+                m.insert(p.clone(), (Instant::now(), v));
             }
-            Err(e) if e.kind == ErrorKind::NotFound => {
-                self.meta.lock().unwrap().insert(p.clone(), (Instant::now(), None));
-            }
-            _ => {}
         }
         r
     }
@@ -307,16 +319,28 @@ impl DriveFs {
         let mut list = match cached {
             Some(l) => l,
             None => {
-                let l = self.retry(|| self.backend.list(&p)).await?;
-                let now = Instant::now();
-                {
+                // If something changed while the listing was in flight (an
+                // upload finished, a rename), it may predate that change: fetch
+                // again, and never cache it.
+                let mut attempt = 0;
+                loop {
+                    let epoch = self.epoch.load(Ordering::SeqCst);
+                    let l = self.retry(|| self.backend.list(&p)).await?;
+                    let now = Instant::now();
                     let mut m = self.meta.lock().unwrap();
-                    for e in &l {
-                        m.insert(path::join(&p, &e.name), (now, Some(e.clone())));
+                    let mut d = self.dirs.lock().unwrap();
+                    if self.epoch.load(Ordering::SeqCst) == epoch {
+                        for e in &l {
+                            m.insert(path::join(&p, &e.name), (now, Some(e.clone())));
+                        }
+                        d.insert(p.clone(), (now, l.clone()));
+                        break l;
+                    }
+                    attempt += 1;
+                    if attempt >= 3 {
+                        break l; // busy directory: answer uncached
                     }
                 }
-                self.dirs.lock().unwrap().insert(p.clone(), (now, l.clone()));
-                l
             }
         };
         // Files still uploading / Finder metadata kept locally.
@@ -749,6 +773,7 @@ mod tests {
     struct Flaky {
         down: AtomicBool,
         files: Mutex<HashMap<String, Vec<u8>>>,
+        list_delay: Mutex<Option<Duration>>,
     }
 
     impl Flaky {
@@ -777,7 +802,13 @@ mod tests {
         }
         async fn list(&self, _p: &str) -> Result<Vec<Entry>> {
             self.check()?;
-            Ok(self.files.lock().unwrap().iter().map(|(k, d)| Entry { name: path::file_name(k), is_dir: false, size: d.len() as u64, modified: SystemTime::UNIX_EPOCH }).collect())
+            let l: Vec<Entry> = self.files.lock().unwrap().iter().map(|(k, d)| Entry { name: path::file_name(k), is_dir: false, size: d.len() as u64, modified: SystemTime::UNIX_EPOCH }).collect();
+            // A slow server: the answer reflects the moment the request was served.
+            let delay = *self.list_delay.lock().unwrap();
+            if let Some(d) = delay {
+                tokio::time::sleep(d).await;
+            }
+            Ok(l)
         }
         async fn read_range(&self, p: &str, off: u64, len: u64) -> Result<Bytes> {
             self.check()?;
@@ -858,6 +889,30 @@ mod tests {
         assert!(fs.transfers().iter().any(|t| t.path == "/new.txt" && t.state == TransferState::Done && t.error.is_none()));
         // The superseded placeholder must not be left "waiting".
         assert!(fs.transfers().iter().all(|t| matches!(t.state, TransferState::Done)), "{:?}", fs.transfers());
+    }
+
+    /// Regression (Windows E2E): a listing fetched before a rename finished
+    /// must not be cached after the rename's invalidation (Explorer lists the
+    /// drive concurrently with the app's own operations).
+    #[tokio::test(start_paused = true)]
+    async fn listing_in_flight_during_rename_is_not_cached() {
+        let server = Arc::new(Flaky::default());
+        server.files.lock().unwrap().insert("/a.txt".into(), b"x".to_vec());
+        let fs = DriveFs::new("race", server.clone(), VfsOptions { read_only: false, cache_mb: 16 }, Arc::new(NoEvents)).unwrap();
+
+        *server.list_delay.lock().unwrap() = Some(Duration::from_secs(1));
+        let slow = tokio::spawn({
+            let fs = fs.clone();
+            async move { fs.list("/").await }
+        });
+        tokio::time::sleep(Duration::from_millis(10)).await; // the slow listing has read the old state
+        *server.list_delay.lock().unwrap() = None;
+        fs.rename("/a.txt", "/b.txt").await.unwrap();
+
+        let names = |l: Vec<Entry>| l.into_iter().map(|e| e.name).collect::<Vec<_>>();
+        assert_eq!(names(slow.await.unwrap().unwrap()), vec!["b.txt"], "in-flight listing returned stale data");
+        assert_eq!(names(fs.list("/").await.unwrap()), vec!["b.txt"], "stale listing was cached");
+        assert_eq!(fs.stat("/a.txt").await.unwrap_err().kind, ErrorKind::NotFound);
     }
 
     #[tokio::test]
