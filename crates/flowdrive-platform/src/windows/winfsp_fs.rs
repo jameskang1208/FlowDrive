@@ -99,6 +99,16 @@ fn core_path(name: &U16CStr) -> String {
     path::normalize(&s)
 }
 
+/// Pick the server's spelling of `wanted` among `names`: an exact match wins,
+/// otherwise the first case-insensitive one.
+fn pick_name<'a>(names: impl IntoIterator<Item = &'a str> + Clone, wanted: &str) -> Option<&'a str> {
+    if let Some(n) = names.clone().into_iter().find(|n| *n == wanted) {
+        return Some(n);
+    }
+    let low = wanted.to_lowercase();
+    names.into_iter().find(|n| n.to_lowercase() == low)
+}
+
 /// The security descriptor in self-relative form, built once per mount.
 fn security_descriptor() -> std::result::Result<Vec<u8>, String> {
     use windows_sys::Win32::Foundation::LocalFree;
@@ -158,6 +168,38 @@ impl FlowFs {
 
     fn run<F: std::future::Future>(&self, f: F) -> F::Output {
         self.rt.block_on(f)
+    }
+
+    /// The volume is case-insensitive but servers (FTP, SFTP, S3) usually are
+    /// not, and WinFsp sometimes hands us names upper-cased ("\E2E\HELLO.TXT").
+    /// Map each existing component to the server's spelling; components that
+    /// don't exist (a file being created) are kept as given. Exact paths cost
+    /// one (cached) stat; only misses list the parent.
+    fn resolve(&self, p: String) -> String {
+        if p == "/" {
+            return p;
+        }
+        match self.run(self.fs.stat(&p)) {
+            Ok(_) => return p,
+            Err(e) if e.kind != ErrorKind::NotFound => return p, // offline etc.: don't add round trips
+            Err(_) => {}
+        }
+        let parent = self.resolve(path::parent(&p));
+        let leaf = path::file_name(&p);
+        let name = match self.run(self.fs.list(&parent)) {
+            Ok(list) => pick_name(list.iter().map(|e| e.name.as_str()), &leaf).map(str::to_string).unwrap_or(leaf),
+            Err(_) => leaf,
+        };
+        path::join(&parent, &name)
+    }
+
+    /// Like `resolve`, but keeps the last component exactly as given
+    /// (new names, case-only renames).
+    fn resolve_parent(&self, p: String) -> String {
+        if p == "/" {
+            return p;
+        }
+        path::join(&self.resolve(path::parent(&p)), &path::file_name(&p))
     }
 
     fn copy_sd(&self, buf: Option<&mut [c_void]>) {
@@ -234,14 +276,14 @@ impl FileSystemContext for FlowFs {
         security_descriptor: Option<&mut [c_void]>,
         _reparse_point_resolver: impl FnOnce(&U16CStr) -> Option<FileSecurity>,
     ) -> FspResult<FileSecurity> {
-        let p = core_path(file_name);
+        let p = self.resolve(core_path(file_name));
         let e = self.run(self.fs.stat(&p)).map_err(nt)?;
         self.copy_sd(security_descriptor);
         Ok(FileSecurity { reparse: false, sz_security_descriptor: self.sd.len() as u64, attributes: attributes(e.is_dir, self.read_only) })
     }
 
     fn open(&self, file_name: &U16CStr, create_options: u32, _granted_access: u32, file_info: &mut OpenFileInfo) -> FspResult<Handle> {
-        let p = core_path(file_name);
+        let p = self.resolve(core_path(file_name));
         let e = self.run(self.fs.stat(&p)).map_err(nt)?;
         if e.is_dir && create_options & FILE_NON_DIRECTORY_FILE != 0 {
             return Err(st(STATUS_FILE_IS_A_DIRECTORY));
@@ -277,7 +319,7 @@ impl FileSystemContext for FlowFs {
         if self.read_only {
             return Err(st(STATUS_MEDIA_WRITE_PROTECTED));
         }
-        let p = core_path(file_name);
+        let p = self.resolve_parent(core_path(file_name));
         if create_options & FILE_DIRECTORY_FILE != 0 {
             self.run(self.fs.mkdir(&p)).map_err(nt)?;
             let now = SystemTime::now();
@@ -389,7 +431,12 @@ impl FileSystemContext for FlowFs {
         // On a case-insensitive volume WinFsp hands us the source name
         // upper-cased ("\E2E\HELLO.TXT"); case-sensitive servers (FTP, S3)
         // would not find it. The handle keeps the case it was opened with.
-        let (from, to) = (s.path.clone(), core_path(new_file_name));
+        let from = s.path.clone();
+        let to = core_path(new_file_name);
+        // The target's folders may be upper-cased too ("\E2E\new.txt"). A
+        // case-only rename keeps the new name as typed; otherwise an existing
+        // target is matched in the server's spelling so it gets replaced.
+        let to = if from.to_lowercase() == to.to_lowercase() { self.resolve_parent(to) } else { self.resolve(to) };
         // Data written through this handle but not yet committed: commit it
         // first so the rename moves the new content (it is not on the server yet).
         if s.dirty {
@@ -568,6 +615,16 @@ mod tests {
         assert_eq!(super::core_path(&w), "/폴더/한글 문서 1.txt");
         let root = winfsp::U16CString::from_str("\\").unwrap();
         assert_eq!(super::core_path(&root), "/");
+    }
+
+    #[test]
+    fn pick_name_prefers_exact_then_case_insensitive() {
+        let names = ["e2e", "Report.TXT", "a", "A"];
+        assert_eq!(super::pick_name(names, "E2E"), Some("e2e"));
+        assert_eq!(super::pick_name(names, "REPORT.txt"), Some("Report.TXT"));
+        assert_eq!(super::pick_name(names, "A"), Some("A")); // exact beats case-insensitive
+        assert_eq!(super::pick_name(names, "한글"), None);
+        assert_eq!(super::pick_name(["한글 문서.TXT"], "한글 문서.txt"), Some("한글 문서.TXT"));
     }
 
     #[test]
