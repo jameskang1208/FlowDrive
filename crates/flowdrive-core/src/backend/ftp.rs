@@ -54,6 +54,12 @@ impl suppaftp::Encoding for Cp949 {
     }
 }
 
+/// RETR replies meaning "file exists but can't be opened right now":
+/// 450 busy, 451 local error, 551 (rclone/goftp: open failed, e.g. just renamed).
+fn retr_busy(code: u32) -> bool {
+    matches!(code, 450 | 451 | 551)
+}
+
 fn map_ftp(e: FtpError, p: &str) -> Error {
     match e {
         FtpError::ConnectionError(io) => Error::classify_io(&io),
@@ -239,10 +245,24 @@ impl RemoteFs for FtpFs {
         let fp = self.full(p);
         self.with(move |c| {
             Box::pin(async move {
-                if offset > 0 {
-                    c.s.resume_transfer(offset as usize).await.map_err(|e| map_ftp(e, &fp))?;
-                }
-                let mut stream = c.s.retr_as_stream(&fp).await.map_err(|e| map_ftp(e, &fp))?;
+                // Right after a rename / upload some servers can't open the file
+                // yet (rclone on Windows answers 551): retry briefly.
+                let mut delay = Duration::from_millis(100);
+                let mut tries = 0;
+                let mut stream = loop {
+                    if offset > 0 {
+                        c.s.resume_transfer(offset as usize).await.map_err(|e| map_ftp(e, &fp))?;
+                    }
+                    match c.s.retr_as_stream(&fp).await {
+                        Ok(s) => break s,
+                        Err(FtpError::UnexpectedResponse(r)) if tries < 3 && retr_busy(r.status.code()) => {
+                            tries += 1;
+                            tokio::time::sleep(delay).await;
+                            delay *= 2;
+                        }
+                        Err(e) => return Err(map_ftp(e, &fp)),
+                    }
+                };
                 let mut buf = vec![0u8; len as usize];
                 let mut got = 0;
                 while got < buf.len() {
@@ -324,6 +344,12 @@ impl RemoteFs for FtpFs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retr_busy_codes() {
+        assert!(retr_busy(450) && retr_busy(451) && retr_busy(551));
+        // Not found / permission stay immediate errors.
+        assert!(!retr_busy(550) && !retr_busy(553) && !retr_busy(530));
+    }
     #[test]
     fn list_formats() {
         let f = parse_list_line("-rw-r--r--    1 1000     1000          123 Nov 16 14:00 report 2026.txt").unwrap();
