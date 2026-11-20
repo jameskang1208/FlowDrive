@@ -20,6 +20,7 @@ export default function App() {
   const [wizard, setWizard] = useState<{ edit: DriveConfig | null } | null>(null);
   // The console keeps its session while other pages are shown.
   const [consoleOpened, setConsoleOpened] = useState(false);
+  const [consoles, setConsoles] = useState(0);
 
   const t = useMemo(() => translator(resolveLang(settings?.language ?? "auto")), [settings?.language]);
 
@@ -72,7 +73,7 @@ export default function App() {
             {nav("drives", <IconDrive />, t("nav.drives"), <span className="count">{drives.length || ""}</span>)}
             {nav("files", <IconFiles />, t("nav.files"))}
             {nav("transfers", <IconTransfer />, t("nav.transfers"), active > 0 && <span className="count pill">{active}</span>)}
-            {nav("console", <IconTerminal />, t("nav.console"))}
+            {nav("console", <IconTerminal />, t("nav.console"), consoles > 0 && <span className="count">{consoles}</span>)}
             {nav("settings", <IconSettings />, t("nav.settings"))}
           </nav>
           <div className="sidebar-foot">v{settings?.version}</div>
@@ -83,7 +84,7 @@ export default function App() {
           )}
           {page === "files" && <Files drives={drives} transfers={transfers} onShowTransfers={() => setPage("transfers")} />}
           {page === "transfers" && <Transfers transfers={transfers} drives={drives} />}
-          {consoleOpened && <Console drives={drives} visible={page === "console"} />}
+          {consoleOpened && <Console drives={drives} visible={page === "console"} onCount={setConsoles} />}
           {page === "settings" && settings && (
             <SettingsPage settings={settings} info={info} onSaved={(s) => setSettings(s)} />
           )}
