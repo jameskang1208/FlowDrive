@@ -216,8 +216,27 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px c
 
 /* Console page */
 .console-page { max-width: none; height: 100%; display: flex; flex-direction: column; padding-bottom: 20px; }
-.console-page .row select { width: 280px; }
-.term-wrap { flex: 1; min-height: 260px; background: #0f172a; border-radius: 12px; padding: 8px; border: 1px solid var(--line); }
+.console-page .page-head { margin-bottom: 12px; }
+.tabs { display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--line); min-height: 36px; overflow-x: auto; overflow-y: visible; flex: none; }
+.tab { display: flex; align-items: center; gap: 7px; padding: 7px 8px 7px 12px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; cursor: pointer; max-width: 220px; min-width: 110px; color: var(--muted); font-size: 12.5px; flex: none; }
+.tab:hover { background: rgba(127, 127, 127, 0.08); }
+.tab.on { background: var(--card); border-color: var(--line); color: var(--text); font-weight: 600; margin-bottom: -1px; }
+.tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.tab-x { border: 0; background: none; color: var(--muted); cursor: pointer; width: 20px; height: 20px; border-radius: 5px; line-height: 1; font-size: 15px; padding: 0; flex: none; }
+.tab-x:hover { background: rgba(127, 127, 127, 0.18); color: var(--text); }
+.tab-add { position: relative; padding: 0 0 3px 4px; flex: none; }
+.menu-backdrop { position: fixed; inset: 0; z-index: 20; }
+.menu { position: fixed; z-index: 21; margin-top: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18); padding: 4px; min-width: 240px; }
+.menu button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; border: 0; background: none; padding: 7px 10px; border-radius: 7px; cursor: pointer; text-align: left; }
+.menu button:hover { background: var(--accent-soft); }
+.console-start { padding: 22px 0; display: flex; flex-direction: column; gap: 12px; }
+.start-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.tab-body { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-top: 8px; gap: 8px; }
+.tab-bar-msg { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 8px; background: rgba(127, 127, 127, 0.1); font-size: 12.5px; }
+.tab-bar-msg.failed { background: var(--err-soft); color: var(--err); }
+.tab-bar-msg span { flex: 1; }
+.btn.small { padding: 4px 10px; font-size: 12.5px; }
+.term-wrap { flex: 1; min-height: 240px; background: #0f172a; border-radius: 12px; padding: 8px; border: 1px solid var(--line); }
 .term { width: 100%; height: 100%; }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 4px 18px; margin-bottom: 14px; }
