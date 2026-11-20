@@ -95,6 +95,7 @@ pub fn run() {
             commands::download_paths,
             commands::default_download_dir,
             commands::ssh_open,
+            commands::ssh_save,
             commands::ssh_write,
             commands::ssh_resize,
             commands::ssh_close,

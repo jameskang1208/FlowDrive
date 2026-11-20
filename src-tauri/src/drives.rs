@@ -14,6 +14,22 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
+/// Who to open a console to: a saved drive with corrections typed at the
+/// prompt, or (no `drive_id`) a direct `ssh user@host`.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShellTarget {
+    pub drive_id: Option<String>,
+    pub host: Option<String>,
+    pub port: Option<u16>,
+    pub username: Option<String>,
+    pub password: Option<String>,
+    pub passphrase: Option<String>,
+    pub key_path: Option<String>,
+    /// Fingerprint the user said "yes" to.
+    pub trust_fingerprint: Option<String>,
+}
+
 /// One row of the Files page.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -422,13 +438,69 @@ impl Drives {
         Ok(())
     }
 
-    // ---- SSH console (SFTP drives) ----
+    // ---- SSH console ----
+
+    /// A saved drive plus what the user typed at the console prompt (or, with
+    /// no drive, a direct `ssh user@host`): connect from the base config with
+    /// these replaced.
+    fn shell_config(&self, t: &ShellTarget) -> Result<(DriveConfig, Secrets), String> {
+        let (mut cfg, mut sec) = match &t.drive_id {
+            Some(id) => (self.config(id).ok_or("unknown drive")?, self.secrets(id)),
+            None => (
+                DriveConfig { kind: flowdrive_core::config::DriveKind::Sftp, ..Default::default() },
+                Secrets::default(),
+            ),
+        };
+        if cfg.kind != flowdrive_core::config::DriveKind::Sftp {
+            return Err("the console needs an SFTP (SSH) drive".into());
+        }
+        if let Some(h) = t.host.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+            if h != cfg.host.trim() {
+                cfg.host_key_sha256 = None; // another server: its key must be confirmed
+            }
+            cfg.host = h.to_string();
+        }
+        if let Some(p) = t.port {
+            if Some(p) != cfg.port {
+                cfg.host_key_sha256 = None;
+            }
+            cfg.port = Some(p);
+        }
+        if let Some(u) = t.username.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+            cfg.username = u.to_string();
+        }
+        if let Some(k) = t.key_path.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+            cfg.key_path = k.to_string();
+            cfg.sftp_auth = flowdrive_core::config::SftpAuth::Key;
+        }
+        if let Some(p) = &t.password {
+            sec.password = p.clone();
+        }
+        if let Some(p) = &t.passphrase {
+            sec.passphrase = p.clone();
+        }
+        if let Some(fp) = &t.trust_fingerprint {
+            cfg.host_key_sha256 = Some(fp.clone());
+        }
+        if cfg.name.trim().is_empty() {
+            cfg.name = format!("{}@{}", cfg.username, cfg.host);
+        }
+        Ok((cfg, sec))
+    }
+
+    /// Remember a login that worked at the console: update the drive, or add
+    /// a new SFTP drive for a direct `ssh user@host`.
+    pub fn shell_save(&self, t: &ShellTarget) -> Result<DriveConfig, String> {
+        let (cfg, sec) = self.shell_config(t)?;
+        self.save(cfg, Some(sec))
+    }
 
     /// Start a shell; output arrives as `ssh-data` {sid, data: base64},
-    /// the end as `ssh-exit` {sid, code}.
-    pub async fn shell_open(self: &Arc<Self>, id: &str, cols: u32, rows: u32) -> Result<u64, String> {
-        let cfg = self.config(id).ok_or("unknown drive")?;
-        let secrets = self.secrets(id);
+    /// the end as `ssh-exit` {sid, code}. Errors keep their kind and the
+    /// server fingerprint so the console can ask again.
+    pub async fn shell_open(self: &Arc<Self>, target: &ShellTarget, cols: u32, rows: u32) -> Result<u64, TestResult> {
+        let started = std::time::Instant::now();
+        let (cfg, secrets) = self.shell_config(target).map_err(|m| TestResult::from_error(&Error::config(m), started.elapsed()))?;
         let sid = self.next_shell.fetch_add(1, Ordering::SeqCst);
         let app = self.app.clone();
         let me = Arc::downgrade(self);
@@ -446,7 +518,7 @@ impl Drives {
             }
         })
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| TestResult::from_error(&e, started.elapsed()))?;
         self.shells.lock().unwrap().insert(sid, shell);
         Ok(sid)
     }

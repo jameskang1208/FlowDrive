@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, DriveConfig, DriveView, PlatformInfo } from "./api";
 import { errorText, useT } from "./i18n";
-import { IconAlert, IconEdit, IconFolder, IconLock, IconPlus, IconPower, IconTrash, KindBadge } from "./icons";
+import { IconAlert, IconEdit, IconFiles, IconFolder, IconLock, IconPlus, IconPower, IconTerminal, IconTrash, KindBadge } from "./icons";
 
 function address(c: DriveConfig): string {
   switch (c.kind) {
@@ -14,7 +14,14 @@ function address(c: DriveConfig): string {
   }
 }
 
-export default function DriveList(props: { drives: DriveView[]; info: PlatformInfo; onAdd: () => void; onEdit: (c: DriveConfig) => void }) {
+export default function DriveList(props: {
+  drives: DriveView[];
+  info: PlatformInfo;
+  onAdd: () => void;
+  onEdit: (c: DriveConfig) => void;
+  onFiles: (id: string) => void;
+  onConsole: (id: string) => void;
+}) {
   const t = useT();
   const fm = props.info.fileManager;
   const [busy, setBusy] = useState<Record<string, boolean>>({});
@@ -58,13 +65,14 @@ export default function DriveList(props: { drives: DriveView[]; info: PlatformIn
           const c = d.config;
           const on = d.state === "connected";
           const working = d.state === "connecting" || d.state === "disconnecting" || busy[c.id];
-          const dot = d.state === "error" ? "err" : on ? (d.link === "connected" || !d.link ? "ok" : "warn") : working ? "busy" : "off";
+          const linkWarn = on && d.link && d.link !== "connected";
+          const pill = linkWarn ? "warn" : d.state;
+          const dot = d.state === "error" ? "err" : on ? (linkWarn ? "warn" : "ok") : working ? "busy" : "";
           return (
             <div key={c.id} className={`drive-card ${on ? "on" : ""}`}>
-              <KindBadge kind={c.kind} />
+              <KindBadge kind={c.kind} size={46} />
               <div className="drive-main">
                 <div className="drive-title">
-                  <span className={`dot ${dot}`} />
                   <strong>{c.name}</strong>
                   {c.readOnly && (
                     <span className="tag">
@@ -75,10 +83,11 @@ export default function DriveList(props: { drives: DriveView[]; info: PlatformIn
                 </div>
                 <div className="drive-sub muted">{address(c)}</div>
                 <div className="drive-status">
-                  {on && d.location && <code className="loc">{d.location}</code>}
-                  <span className={`state ${on && d.link && d.link !== "connected" ? "warn" : d.state}`}>
+                  <span className={`pill ${pill}`}>
+                    <span className={`dot ${dot}`} />
                     {on && d.link === "reconnecting" ? t("link.reconnecting") : on && d.link === "offline" ? t("link.offline") : t(`state.${d.state}`)}
                   </span>
+                  {on && d.location && <code className="loc">{d.location}</code>}
                   {d.pendingUploads > 0 && <span className="tag upl">↑ {t("drive.uploading", { n: d.pendingUploads })}</span>}
                 </div>
                 {d.state === "error" && d.error && (
@@ -86,21 +95,38 @@ export default function DriveList(props: { drives: DriveView[]; info: PlatformIn
                     <IconAlert /> {errorText(t, d.error.kind)} <span className="muted small">({d.error.message})</span>
                   </div>
                 )}
+                {on && (
+                  <div className="drive-quick">
+                    <button className="btn small" onClick={() => props.onFiles(c.id)}>
+                      <IconFiles size={15} /> {t("drive.files")}
+                    </button>
+                    {c.kind === "sftp" && (
+                      <button className="btn small" onClick={() => props.onConsole(c.id)}>
+                        <IconTerminal size={15} /> {t("drive.console")}
+                      </button>
+                    )}
+                    <button className="btn small" onClick={() => api.reveal(c.id)}>
+                      <IconFolder size={15} /> {t("drive.open", { fm })}
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="drive-actions">
                 {on ? (
+                  <button className="btn" disabled={working} onClick={() => run(c.id, () => api.disconnect(c.id))}>
+                    <IconPower /> {t("drive.disconnect")}
+                  </button>
+                ) : (
                   <>
-                    <button className="btn" onClick={() => api.reveal(c.id)}>
-                      <IconFolder /> {t("drive.open", { fm })}
-                    </button>
-                    <button className="btn" disabled={working} onClick={() => run(c.id, () => api.disconnect(c.id))}>
-                      <IconPower /> {t("drive.disconnect")}
+                    {c.kind === "sftp" && (
+                      <button className="icon-btn" title={t("drive.console")} onClick={() => props.onConsole(c.id)}>
+                        <IconTerminal size={16} />
+                      </button>
+                    )}
+                    <button className="btn primary" disabled={working} onClick={() => run(c.id, () => api.connect(c.id))}>
+                      {working ? <span className="spinner" /> : <IconPower />} {t("drive.connect")}
                     </button>
                   </>
-                ) : (
-                  <button className="btn primary" disabled={working} onClick={() => run(c.id, () => api.connect(c.id))}>
-                    {working ? <span className="spinner" /> : <IconPower />} {t("drive.connect")}
-                  </button>
                 )}
                 <button className="icon-btn" title={t("drive.edit")} disabled={on || working} onClick={() => props.onEdit(c)}>
                   <IconEdit />

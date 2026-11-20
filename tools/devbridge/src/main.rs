@@ -145,7 +145,12 @@ async fn dispatch(cmd: &str, a: Value, d: &Arc<Drives>, settings: &Mutex<Setting
         "upload_paths" => to(d.upload(&arg::<String>(&a, "id")?, &arg::<String>(&a, "dir")?, arg(&a, "locals")?)?),
         "download_paths" => to(d.download(&arg::<String>(&a, "id")?, arg(&a, "paths")?, arg(&a, "dest")?)?),
         "default_download_dir" => to(data.join("downloads").to_string_lossy()),
-        "ssh_open" => to(d.shell_open(&arg::<String>(&a, "id")?, arg(&a, "cols")?, arg(&a, "rows")?).await?),
+        // Error = TestResult as a JSON string (the UI parses it).
+        "ssh_open" => match d.shell_open(&arg(&a, "target")?, arg(&a, "cols")?, arg(&a, "rows")?).await {
+            Ok(sid) => to(sid),
+            Err(tr) => Err(serde_json::to_string(&tr).unwrap_or_default()),
+        },
+        "ssh_save" => to(d.shell_save(&arg(&a, "target")?)?),
         "ssh_write" => to(d.shell_write(arg(&a, "sid")?, &arg::<String>(&a, "data")?)?),
         "ssh_resize" => to(d.shell_resize(arg(&a, "sid")?, arg(&a, "cols")?, arg(&a, "rows")?)),
         "ssh_close" => to(d.shell_close(arg(&a, "sid")?)),
