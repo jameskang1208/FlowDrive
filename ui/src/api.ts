@@ -72,6 +72,35 @@ export interface Transfer {
   updated: number;
 }
 
+/** Console target: a saved drive plus corrections, or a direct `ssh user@host`. */
+export interface ShellTarget {
+  driveId?: string;
+  host?: string;
+  port?: number;
+  username?: string;
+  password?: string;
+  passphrase?: string;
+  keyPath?: string;
+  trustFingerprint?: string;
+}
+
+export interface ShellError {
+  kind: ErrorKind | null;
+  message: string;
+  fingerprint: string | null;
+}
+
+/** Tauri rejects with the object, the dev bridge with its JSON text. */
+export function shellError(e: unknown): ShellError {
+  if (e && typeof e === "object" && "message" in e) return e as ShellError;
+  const s = String(e);
+  try {
+    const v = JSON.parse(s);
+    if (v && typeof v === "object" && "message" in v) return v as ShellError;
+  } catch {}
+  return { kind: "other", message: s, fingerprint: null };
+}
+
 export interface FileEntry {
   name: string;
   isDir: boolean;
@@ -128,7 +157,10 @@ export const api = {
   /** Background: drive paths → folder `dest` on this PC. */
   download: (id: string, paths: string[], dest: string) => invoke<void>("download_paths", { id, paths, dest }),
   defaultDownloadDir: () => invoke<string | null>("default_download_dir"),
-  sshOpen: (id: string, cols: number, rows: number) => invoke<number>("ssh_open", { id, cols, rows }),
+  /** Rejects with a ShellError-like value (see `shellError`). */
+  sshOpen: (target: ShellTarget, cols: number, rows: number) => invoke<number>("ssh_open", { target, cols, rows }),
+  /** Save a login that worked: update the drive, or add one for a direct ssh. */
+  sshSave: (target: ShellTarget) => invoke<DriveConfig>("ssh_save", { target }),
   sshWrite: (sid: number, data: string) => invoke<void>("ssh_write", { sid, data }),
   sshResize: (sid: number, cols: number, rows: number) => invoke<void>("ssh_resize", { sid, cols, rows }),
   sshClose: (sid: number) => invoke<void>("ssh_close", { sid }),

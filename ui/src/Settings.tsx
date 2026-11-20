@@ -1,9 +1,18 @@
 import { useState } from "react";
 import { api, PlatformInfo, Settings, SettingsView } from "./api";
-import { useT } from "./i18n";
+import { Key, useT } from "./i18n";
 import { IconShield } from "./icons";
+import { stepZoom, Theme, ZOOMS } from "./prefs";
 
-export default function SettingsPage(props: { settings: SettingsView; info: PlatformInfo; onSaved: (s: SettingsView) => void }) {
+export default function SettingsPage(props: {
+  settings: SettingsView;
+  info: PlatformInfo;
+  onSaved: (s: SettingsView) => void;
+  theme: Theme;
+  onTheme: (t: Theme) => void;
+  zoom: number;
+  onZoom: (z: number) => void;
+}) {
   const t = useT();
   const [err, setErr] = useState<string | null>(null);
 
@@ -25,11 +34,44 @@ export default function SettingsPage(props: { settings: SettingsView; info: Plat
   };
 
   return (
-    <div className="page">
+    <div className="page settings-page">
       <header className="page-head">
         <h1>{t("settings.title")}</h1>
       </header>
-      <section className="card settings">
+
+      <div className="card-title">{t("settings.appearance")}</div>
+      <section className="card">
+        <div className="set-row">
+          <span>{t("settings.theme")}</span>
+          <div className="theme-pick">
+            {(["system", "light", "dark"] as Theme[]).map((th) => (
+              <button key={th} className={props.theme === th ? "on" : ""} onClick={() => props.onTheme(th)}>
+                <span className={`theme-swatch ${th}`}>
+                  <i />
+                </span>
+                {t(`theme.${th}` as Key)}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="set-row">
+          <div>
+            <span>{t("settings.zoom")}</span>
+            <p className="muted small">{t("settings.zoom.desc")}</p>
+          </div>
+          <div className="zoom">
+            <button className="btn small" disabled={props.zoom <= ZOOMS[0]} onClick={() => props.onZoom(stepZoom(props.zoom, -1))}>
+              −
+            </button>
+            <span>{Math.round(props.zoom * 100)}%</span>
+            <button className="btn small" disabled={props.zoom >= ZOOMS[ZOOMS.length - 1]} onClick={() => props.onZoom(stepZoom(props.zoom, 1))}>
+              +
+            </button>
+            <button className="btn small ghost" disabled={props.zoom === 1} onClick={() => props.onZoom(1)}>
+              100%
+            </button>
+          </div>
+        </div>
         <div className="set-row">
           <span>{t("settings.language")}</span>
           <select value={props.settings.language} onChange={(e) => update({ language: e.target.value as Settings["language"] })}>
@@ -38,6 +80,10 @@ export default function SettingsPage(props: { settings: SettingsView; info: Plat
             <option value="en">English</option>
           </select>
         </div>
+      </section>
+
+      <div className="card-title">{t("settings.general")}</div>
+      <section className="card settings">
         <div className="set-row">
           <div>
             <span>{t("settings.launch")}</span>
@@ -53,13 +99,16 @@ export default function SettingsPage(props: { settings: SettingsView; info: Plat
           <span>{t("settings.cache")}</span>
           <select value={props.settings.cacheMb} onChange={(e) => update({ cacheMb: Number(e.target.value) })}>
             {[64, 128, 256, 512, 1024].map((n) => (
-              <option key={n} value={n}>{n} MB</option>
+              <option key={n} value={n}>
+                {n} MB
+              </option>
             ))}
           </select>
         </div>
         {err && <p className="field-error">{err}</p>}
       </section>
 
+      <div className="card-title">{t("settings.about")}</div>
       <section className="card security">
         <IconShield size={22} />
         <div>
@@ -75,7 +124,9 @@ export default function SettingsPage(props: { settings: SettingsView; info: Plat
           <p className="muted small">SFTP · WebDAV · FTP/FTPS · S3 — {props.info.os === "macos" ? "macOS" : "Windows"}</p>
         </div>
         <div className="spacer" />
-        <button className="btn danger-outline" onClick={() => api.quit()}>{t("settings.quit")}</button>
+        <button className="btn danger-outline" onClick={() => api.quit()}>
+          {t("settings.quit")}
+        </button>
       </section>
     </div>
   );

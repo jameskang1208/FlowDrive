@@ -108,10 +108,17 @@ pub fn default_download_dir(app: AppHandle) -> Option<String> {
 
 // SSH console.
 
+/// Errors come back as a TestResult ({kind, message, fingerprint}) so the
+/// console can ask for the password / host-key approval again.
 #[tauri::command]
-pub async fn ssh_open(st: State<'_, AppState>, id: String, cols: u32, rows: u32) -> R<u64> {
+pub async fn ssh_open(st: State<'_, AppState>, target: crate::drives::ShellTarget, cols: u32, rows: u32) -> Result<u64, TestResult> {
     let d = st.drives.clone();
-    d.shell_open(&id, cols, rows).await
+    d.shell_open(&target, cols, rows).await
+}
+
+#[tauri::command]
+pub fn ssh_save(st: State<'_, AppState>, target: crate::drives::ShellTarget) -> R<DriveConfig> {
+    st.drives.shell_save(&target)
 }
 
 #[tauri::command]
