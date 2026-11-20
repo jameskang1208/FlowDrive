@@ -16,19 +16,21 @@ const BRIDGE_JS: &str = include_str!("bridge.js");
 #[derive(Default)]
 struct Events {
     seq: u64,
-    list: Vec<(u64, String)>,
+    list: Vec<(u64, String, Value)>,
 }
 
 struct Poll(Arc<Mutex<Events>>);
 
 impl Notifier for Poll {
-    fn emit(&self, event: &str, _payload: Value) {
+    fn emit(&self, event: &str, payload: Value) {
         let mut g = self.0.lock().unwrap();
         g.seq += 1;
         let s = g.seq;
-        g.list.push((s, event.to_string()));
-        if g.list.len() > 500 {
-            g.list.drain(..250);
+        // Only console output needs its payload (every chunk matters).
+        let payload = if event.starts_with("ssh-") { payload } else { Value::Null };
+        g.list.push((s, event.to_string(), payload));
+        if g.list.len() > 2000 {
+            g.list.drain(..1000);
         }
     }
 }
@@ -38,7 +40,7 @@ fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dist = root.join("ui/dist");
     let data = std::env::temp_dir().join("flowdrive-devbridge");
-    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(data.join("downloads")).unwrap();
 
     let rt = tokio::runtime::Runtime::new().unwrap();
     let _guard = rt.enter();
@@ -59,6 +61,8 @@ fn main() {
         let url = req.url().to_string();
         let path = url.split('?').next().unwrap_or("/").to_string();
         if let Some(cmd) = path.strip_prefix("/invoke/") {
+            // fetch() percent-encodes the "|" of plugin commands ("plugin:dialog|open").
+            let cmd = &cmd.replace("%7C", "|").replace("%7c", "|");
             let mut body = String::new();
             let _ = req.as_reader().read_to_string(&mut body);
             let args: Value = serde_json::from_str(&body).unwrap_or(json!({}));
@@ -77,7 +81,7 @@ fn main() {
         if path == "/events" {
             let since: u64 = url.split("since=").nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
             let g = events.lock().unwrap();
-            let list: Vec<Value> = g.list.iter().filter(|(s, _)| *s > since).map(|(s, e)| json!({"seq": s, "event": e})).collect();
+            let list: Vec<Value> = g.list.iter().filter(|(s, _, _)| *s > since).map(|(s, e, p)| json!({"seq": s, "event": e, "payload": p})).collect();
             let _ = req.respond(tiny_http::Response::from_string(json!({"seq": g.seq, "events": list}).to_string()));
             continue;
         }
@@ -135,6 +139,16 @@ async fn dispatch(cmd: &str, a: Value, d: &Arc<Drives>, settings: &Mutex<Setting
         "disconnect_drive" => to(d.disconnect(&arg::<String>(&a, "id")?).await?),
         "reveal_drive" => Ok(Value::Null),
         "list_transfers" => to(d.transfers()),
+        "browse_dir" => to(d.browse(&arg::<String>(&a, "id")?, &arg::<String>(&a, "path")?).await?),
+        "make_dir" => to(d.make_dir(&arg::<String>(&a, "id")?, &arg::<String>(&a, "path")?).await?),
+        "remove_path" => to(d.remove(&arg::<String>(&a, "id")?, &arg::<String>(&a, "path")?).await?),
+        "upload_paths" => to(d.upload(&arg::<String>(&a, "id")?, &arg::<String>(&a, "dir")?, arg(&a, "locals")?)?),
+        "download_paths" => to(d.download(&arg::<String>(&a, "id")?, arg(&a, "paths")?, arg(&a, "dest")?)?),
+        "default_download_dir" => to(data.join("downloads").to_string_lossy()),
+        "ssh_open" => to(d.shell_open(&arg::<String>(&a, "id")?, arg(&a, "cols")?, arg(&a, "rows")?).await?),
+        "ssh_write" => to(d.shell_write(arg(&a, "sid")?, &arg::<String>(&a, "data")?)?),
+        "ssh_resize" => to(d.shell_resize(arg(&a, "sid")?, arg(&a, "cols")?, arg(&a, "rows")?)),
+        "ssh_close" => to(d.shell_close(arg(&a, "sid")?)),
         "get_settings" => {
             let mut v = to(settings.lock().unwrap().clone())?;
             v["launchAtLoginActive"] = json!(settings.lock().unwrap().launch_at_login);
@@ -158,7 +172,9 @@ async fn dispatch(cmd: &str, a: Value, d: &Arc<Drives>, settings: &Mutex<Setting
             d.disconnect_all().await;
             Ok(Value::Null)
         }
-        "plugin:dialog|open" => Ok(Value::Null),
+        // No native dialog in a browser: answer with <data>/pick.json if present
+        // (a path or list of paths, written by whoever drives the test).
+        "plugin:dialog|open" => Ok(std::fs::read_to_string(data.join("pick.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)),
         other => Err(format!("unknown command {other}")),
     }
 }

@@ -27,7 +27,7 @@ pub struct SftpFs {
     session: Mutex<Option<Session>>,
 }
 
-struct Client {
+pub(crate) struct Client {
     expected: Option<String>,
     seen: Arc<StdMutex<Option<String>>>,
 }
@@ -50,7 +50,62 @@ impl russh::client::Handler for Client {
     }
 }
 
-fn map_ssh(e: russh::Error) -> Error {
+pub(crate) type SshHandle = russh::client::Handle<Client>;
+
+/// Connect, check the host key against the approved fingerprint (TOFU) and
+/// log in. Shared by the SFTP drive and the SSH console.
+pub(crate) async fn ssh_login(cfg: &DriveConfig, secrets: &Secrets) -> Result<SshHandle> {
+    let config = russh::client::Config {
+        inactivity_timeout: Some(Duration::from_secs(600)),
+        keepalive_interval: Some(Duration::from_secs(20)),
+        keepalive_max: 3,
+        ..Default::default()
+    };
+    let seen = Arc::new(StdMutex::new(None));
+    let client = Client { expected: cfg.host_key_sha256.clone(), seen: seen.clone() };
+    let addr = (cfg.host.trim().to_string(), cfg.effective_port());
+    let conn = tokio::time::timeout(Duration::from_secs(15), russh::client::connect(Arc::new(config), addr, client)).await;
+    let mut handle = match conn {
+        Err(_) => return Err(Error::new(ErrorKind::Timeout, "connect timeout")),
+        Ok(Ok(h)) => h,
+        Ok(Err(e)) => {
+            if let Some(fp) = seen.lock().unwrap().clone() {
+                if cfg.host_key_sha256.as_deref() != Some(fp.as_str()) {
+                    let kind = if cfg.host_key_sha256.is_some() { ErrorKind::HostKeyMismatch } else { ErrorKind::HostKeyUnknown };
+                    let mut err = Error::new(kind, "server host key needs approval");
+                    err.fingerprint = Some(fp);
+                    return Err(err);
+                }
+            }
+            let mut err = map_ssh(e);
+            if matches!(err.kind, ErrorKind::Other | ErrorKind::Network) && err.message.contains("failed to lookup") {
+                err.kind = ErrorKind::HostUnreachable;
+            }
+            return Err(err);
+        }
+    };
+    let user = cfg.username.clone();
+    let ok = match cfg.sftp_auth {
+        SftpAuth::Password => handle.authenticate_password(user, secrets.password.clone()).await.map_err(map_ssh)?.success(),
+        SftpAuth::Key => {
+            let text = std::fs::read_to_string(cfg.key_path.trim()).map_err(|e| Error::config(format!("key file: {e}")))?;
+            let pass = (!secrets.passphrase.is_empty()).then_some(secrets.passphrase.as_str());
+            let key = russh::keys::decode_secret_key(&text, pass).map_err(|e| Error::new(ErrorKind::Auth, format!("key file: {e}")))?;
+            let hash = handle.best_supported_rsa_hash().await.map_err(map_ssh)?.flatten();
+            handle
+                .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
+                .await
+                .map_err(map_ssh)?
+                .success()
+        }
+    };
+    if !ok {
+        return Err(Error::new(ErrorKind::Auth, "authentication failed"));
+    }
+    Ok(handle)
+}
+
+pub(crate) fn map_ssh(e: russh::Error) -> Error {
     match e {
         russh::Error::IO(io) => Error::classify_io(&io),
         russh::Error::ConnectionTimeout | russh::Error::KeepaliveTimeout | russh::Error::InactivityTimeout => {
@@ -115,60 +170,7 @@ impl SftpFs {
     }
 
     async fn open_session(&self) -> Result<Session> {
-        let config = russh::client::Config {
-            inactivity_timeout: Some(Duration::from_secs(600)),
-            keepalive_interval: Some(Duration::from_secs(20)),
-            keepalive_max: 3,
-            ..Default::default()
-        };
-        let seen = Arc::new(StdMutex::new(None));
-        let client = Client { expected: self.cfg.host_key_sha256.clone(), seen: seen.clone() };
-        let addr = (self.cfg.host.trim().to_string(), self.cfg.effective_port());
-        let conn = tokio::time::timeout(Duration::from_secs(15), russh::client::connect(Arc::new(config), addr, client)).await;
-        let mut handle = match conn {
-            Err(_) => return Err(Error::new(ErrorKind::Timeout, "connect timeout")),
-            Ok(Ok(h)) => h,
-            Ok(Err(e)) => {
-                if let Some(fp) = seen.lock().unwrap().clone() {
-                    if self.cfg.host_key_sha256.as_deref() != Some(fp.as_str()) {
-                        let kind = if self.cfg.host_key_sha256.is_some() { ErrorKind::HostKeyMismatch } else { ErrorKind::HostKeyUnknown };
-                        let mut err = Error::new(kind, "server host key needs approval");
-                        err.fingerprint = Some(fp);
-                        return Err(err);
-                    }
-                }
-                let mut err = map_ssh(e);
-                if matches!(err.kind, ErrorKind::Other | ErrorKind::Network) && err.message.contains("failed to lookup") {
-                    err.kind = ErrorKind::HostUnreachable;
-                }
-                return Err(err);
-            }
-        };
-        let user = self.cfg.username.clone();
-        let ok = match self.cfg.sftp_auth {
-            SftpAuth::Password => handle
-                .authenticate_password(user, self.secrets.password.clone())
-                .await
-                .map_err(map_ssh)?
-                .success(),
-            SftpAuth::Key => {
-                let text = std::fs::read_to_string(self.cfg.key_path.trim())
-                    .map_err(|e| Error::config(format!("key file: {e}")))?;
-                let pass = (!self.secrets.passphrase.is_empty()).then_some(self.secrets.passphrase.as_str());
-                let key = russh::keys::decode_secret_key(&text, pass).map_err(|e| {
-                    Error::new(ErrorKind::Auth, format!("key file: {e}"))
-                })?;
-                let hash = handle.best_supported_rsa_hash().await.map_err(map_ssh)?.flatten();
-                handle
-                    .authenticate_publickey(user, PrivateKeyWithHashAlg::new(Arc::new(key), hash))
-                    .await
-                    .map_err(map_ssh)?
-                    .success()
-            }
-        };
-        if !ok {
-            return Err(Error::new(ErrorKind::Auth, "authentication failed"));
-        }
+        let handle = ssh_login(&self.cfg, &self.secrets).await?;
         let ch = handle.channel_open_session().await.map_err(map_ssh)?;
         ch.request_subsystem(true, "sftp").await.map_err(map_ssh)?;
         let sftp = SftpSession::new(ch.into_stream()).await.map_err(|e| map_sftp(e, "/"))?;

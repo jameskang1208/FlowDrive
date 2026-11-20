@@ -74,6 +74,61 @@ pub fn list_transfers(st: State<'_, AppState>) -> Vec<Transfer> {
     st.drives.transfers()
 }
 
+// Files page. Async so the background upload/download tasks have a runtime.
+
+#[tauri::command]
+pub async fn browse_dir(st: State<'_, AppState>, id: String, path: String) -> R<Vec<crate::drives::FileEntry>> {
+    st.drives.browse(&id, &path).await
+}
+
+#[tauri::command]
+pub async fn make_dir(st: State<'_, AppState>, id: String, path: String) -> R<()> {
+    st.drives.make_dir(&id, &path).await
+}
+
+#[tauri::command]
+pub async fn remove_path(st: State<'_, AppState>, id: String, path: String) -> R<()> {
+    st.drives.remove(&id, &path).await
+}
+
+#[tauri::command]
+pub async fn upload_paths(st: State<'_, AppState>, id: String, dir: String, locals: Vec<String>) -> R<()> {
+    st.drives.upload(&id, &dir, locals)
+}
+
+#[tauri::command]
+pub async fn download_paths(st: State<'_, AppState>, id: String, paths: Vec<String>, dest: String) -> R<()> {
+    st.drives.download(&id, paths, dest)
+}
+
+#[tauri::command]
+pub fn default_download_dir(app: AppHandle) -> Option<String> {
+    app.path().download_dir().ok().map(|p| p.to_string_lossy().into_owned())
+}
+
+// SSH console.
+
+#[tauri::command]
+pub async fn ssh_open(st: State<'_, AppState>, id: String, cols: u32, rows: u32) -> R<u64> {
+    let d = st.drives.clone();
+    d.shell_open(&id, cols, rows).await
+}
+
+#[tauri::command]
+pub fn ssh_write(st: State<'_, AppState>, sid: u64, data: String) -> R<()> {
+    st.drives.shell_write(sid, &data)
+}
+
+#[tauri::command]
+pub fn ssh_resize(st: State<'_, AppState>, sid: u64, cols: u32, rows: u32) {
+    st.drives.shell_resize(sid, cols, rows)
+}
+
+#[tauri::command]
+pub fn ssh_close(st: State<'_, AppState>, sid: u64) {
+    st.drives.shell_close(sid)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsView {
