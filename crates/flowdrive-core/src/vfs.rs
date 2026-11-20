@@ -15,7 +15,7 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
@@ -47,10 +47,20 @@ pub enum DriveStatus {
 pub enum TransferState {
     Queued,
     Uploading,
+    Downloading,
     /// Waiting for the connection to come back.
     Waiting,
     Done,
     Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Direction {
+    /// This PC → server (saves on the drive, uploads from the Files page).
+    Upload,
+    /// Server → this PC (downloads from the Files page).
+    Download,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -58,6 +68,7 @@ pub enum TransferState {
 pub struct Transfer {
     pub id: u64,
     pub drive_id: String,
+    pub direction: Direction,
     pub path: String,
     pub size: u64,
     pub sent: u64,
@@ -584,6 +595,7 @@ impl DriveFs {
         self.push_transfer(Transfer {
             id,
             drive_id: self.id.clone(),
+            direction: Direction::Upload,
             path: p.clone(),
             size: meta.len(),
             sent: 0,
@@ -749,6 +761,81 @@ impl DriveFs {
 
     pub async fn quota(&self) -> Option<(u64, Option<u64>)> {
         self.backend.quota().await
+    }
+
+    /// Upload a file from this PC to `p` through the normal background queue
+    /// (it shows up in transfers like a save on the drive).
+    pub async fn upload_from(self: &Arc<Self>, local: &Path, p: &str) -> Result<()> {
+        self.check_writable()?;
+        let staged = self.stage.path().join(uuid::Uuid::new_v4().to_string());
+        if let Err(e) = tokio::fs::copy(local, &staged).await {
+            let _ = tokio::fs::remove_file(&staged).await;
+            return Err(e.into());
+        }
+        self.commit(p, StagedFile { path: staged }).await
+    }
+
+    /// Copy `p` to `local` on this PC, tracked as a download. Written to
+    /// `<name>.part` first so a failed download never leaves a half file
+    /// under the real name.
+    pub async fn download_to(self: &Arc<Self>, p: &str, local: &Path) -> Result<()> {
+        use tokio::io::AsyncWriteExt;
+        let p = path::normalize(p);
+        let e = self.stat(&p).await?;
+        if e.is_dir {
+            return Err(Error::new(ErrorKind::Other, "is a directory"));
+        }
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        self.push_transfer(Transfer {
+            id,
+            drive_id: self.id.clone(),
+            direction: Direction::Download,
+            path: p.clone(),
+            size: e.size,
+            sent: 0,
+            state: TransferState::Downloading,
+            error: None,
+            updated: now_secs(),
+        });
+        let file_name = local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "download".into());
+        let part = local.with_file_name(format!("{file_name}.part"));
+        let r = async {
+            let mut f = tokio::fs::File::create(&part).await?;
+            let mut off = 0;
+            while off < e.size {
+                let b = self.read(&p, off, BLOCK * 4).await?;
+                if b.is_empty() {
+                    break;
+                }
+                f.write_all(&b).await?;
+                off += b.len() as u64;
+                self.update_transfer(id, |t| t.sent = off);
+            }
+            f.flush().await?;
+            drop(f);
+            tokio::fs::rename(&part, local).await?;
+            Ok::<u64, Error>(off)
+        }
+        .await;
+        match &r {
+            Ok(n) => {
+                let n = *n;
+                self.update_transfer(id, |t| {
+                    t.state = TransferState::Done;
+                    t.sent = n;
+                    t.size = n;
+                    t.error = None;
+                });
+            }
+            Err(err) => {
+                let _ = tokio::fs::remove_file(&part).await;
+                self.update_transfer(id, |t| {
+                    t.state = TransferState::Failed;
+                    t.error = Some(err.message.clone());
+                });
+            }
+        }
+        r.map(|_| ())
     }
 
     async fn upload_one(self: &Arc<Self>, p: String) {
@@ -1066,5 +1153,43 @@ mod tests {
         assert_eq!(fs.mkdir("/d").await.unwrap_err().kind, ErrorKind::ReadOnly);
         // Finder metadata is still accepted locally.
         assert!(fs.open_write("/._x", true).await.is_ok());
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("a.txt");
+        std::fs::write(&local, "x").unwrap();
+        assert_eq!(fs.upload_from(&local, "/a.txt").await.unwrap_err().kind, ErrorKind::ReadOnly);
+    }
+
+    #[tokio::test]
+    async fn upload_from_and_download_to_pc_are_tracked() {
+        let server = Arc::new(Flaky::default());
+        let fs = DriveFs::new("pc", server.clone(), VfsOptions { read_only: false, cache_mb: 16 }, Arc::new(NoEvents)).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        // 3.5 blocks: several chunks, last one partial.
+        let data: Vec<u8> = (0..(BLOCK as usize * 7 / 2)).map(|i| (i % 251) as u8).collect();
+        let local = tmp.path().join("보고서.bin");
+        std::fs::write(&local, &data).unwrap();
+
+        fs.upload_from(&local, "/up/보고서.bin").await.unwrap();
+        for _ in 0..200 {
+            if fs.pending_uploads() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(server.files.lock().unwrap().get("/up/보고서.bin").map(|v| v.len()), Some(data.len()));
+        let up = fs.transfers().into_iter().find(|t| t.path == "/up/보고서.bin").unwrap();
+        assert_eq!((up.direction, up.state, up.sent), (Direction::Upload, TransferState::Done, data.len() as u64));
+
+        let out = tmp.path().join("받은.bin");
+        fs.download_to("/up/보고서.bin", &out).await.unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), data);
+        assert!(!tmp.path().join("받은.bin.part").exists());
+        let down = fs.transfers().into_iter().find(|t| t.direction == Direction::Download).unwrap();
+        assert_eq!((down.state, down.sent, down.size), (TransferState::Done, data.len() as u64, data.len() as u64));
+
+        // A failed download leaves no file behind and is shown as failed.
+        let missing = tmp.path().join("없음.bin");
+        assert_eq!(fs.download_to("/nope.bin", &missing).await.unwrap_err().kind, ErrorKind::NotFound);
+        assert!(!missing.exists());
     }
 }

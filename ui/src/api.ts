@@ -63,12 +63,21 @@ export interface DriveView {
 export interface Transfer {
   id: number;
   driveId: string;
+  direction: "upload" | "download";
   path: string;
   size: number;
   sent: number;
-  state: "queued" | "uploading" | "waiting" | "done" | "failed";
+  state: "queued" | "uploading" | "downloading" | "waiting" | "done" | "failed";
   error: string | null;
   updated: number;
+}
+
+export interface FileEntry {
+  name: string;
+  isDir: boolean;
+  size: number;
+  /** Unix seconds, 0 if unknown. */
+  modified: number;
 }
 
 export interface PlatformInfo {
@@ -111,6 +120,18 @@ export const api = {
   disconnect: (id: string) => invoke<void>("disconnect_drive", { id }),
   reveal: (id: string) => invoke<void>("reveal_drive", { id }),
   transfers: () => invoke<Transfer[]>("list_transfers"),
+  browse: (id: string, path: string) => invoke<FileEntry[]>("browse_dir", { id, path }),
+  makeDir: (id: string, path: string) => invoke<void>("make_dir", { id, path }),
+  remove: (id: string, path: string) => invoke<void>("remove_path", { id, path }),
+  /** Background: files/folders on this PC → `dir` on the drive. */
+  upload: (id: string, dir: string, locals: string[]) => invoke<void>("upload_paths", { id, dir, locals }),
+  /** Background: drive paths → folder `dest` on this PC. */
+  download: (id: string, paths: string[], dest: string) => invoke<void>("download_paths", { id, paths, dest }),
+  defaultDownloadDir: () => invoke<string | null>("default_download_dir"),
+  sshOpen: (id: string, cols: number, rows: number) => invoke<number>("ssh_open", { id, cols, rows }),
+  sshWrite: (sid: number, data: string) => invoke<void>("ssh_write", { sid, data }),
+  sshResize: (sid: number, cols: number, rows: number) => invoke<void>("ssh_resize", { sid, cols, rows }),
+  sshClose: (sid: number) => invoke<void>("ssh_close", { sid }),
   getSettings: () => invoke<SettingsView>("get_settings"),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   s3Presets: () => invoke<S3Preset[]>("s3_presets"),
@@ -121,6 +142,17 @@ export const api = {
 export function on(event: string, fn: () => void): Promise<UnlistenFn> {
   return listen(event, () => fn());
 }
+
+export function onPayload<T>(event: string, fn: (payload: T) => void): Promise<UnlistenFn> {
+  return listen<T>(event, (e) => fn(e.payload));
+}
+
+/** Path helpers for drive paths ("/a/b"). */
+export const joinPath = (dir: string, name: string) => (dir === "/" ? `/${name}` : `${dir}/${name}`);
+export const parentPath = (p: string) => {
+  const i = p.lastIndexOf("/");
+  return i <= 0 ? "/" : p.slice(0, i);
+};
 
 export function newDrive(kind: DriveKind): DriveConfig {
   return {
