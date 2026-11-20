@@ -4,6 +4,7 @@
 //! * [`vfs`]: caching, background uploads, reconnect ([`vfs::DriveFs`])
 //! * [`dav`]: loopback WebDAV server exposing a `DriveFs`
 //! * [`config`]: drive definitions / settings (no secrets on disk)
+//! * [`shell`]: SSH console for SFTP drives
 
 pub mod backend;
 pub mod config;
@@ -11,6 +12,7 @@ pub mod dav;
 pub mod error;
 pub mod path;
 pub mod s3preset;
+pub mod shell;
 pub mod vfs;
 
 use config::{DriveConfig, Secrets};

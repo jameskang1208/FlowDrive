@@ -32,12 +32,14 @@
     try {
       const r = await fetch("/events?since=" + seq);
       const v = await r.json();
-      const fired = new Set();
-      for (const e of v.events) fired.add(e.event);
       seq = v.seq;
+      // Console events carry data: deliver each one, in order.
+      for (const e of v.events) if (e.event.startsWith("ssh-")) for (const fn of listeners[e.event] || []) fn({ event: e.event, payload: e.payload });
+      const fired = new Set();
+      for (const e of v.events) if (!e.event.startsWith("ssh-")) fired.add(e.event);
       for (const ev of fired) for (const fn of listeners[ev] || []) fn({ event: ev, payload: null });
     } catch (_) {}
-    setTimeout(poll, 400);
+    setTimeout(poll, 150);
   }
   poll();
 })();

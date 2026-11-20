@@ -18,6 +18,7 @@ winfsp = { version = "0.13", default-features = false, features = ["delayload"] 
 [dependencies]
 flowdrive-core = { path = "../crates/flowdrive-core" }
 flowdrive-platform = { path = "../crates/flowdrive-platform" }
+base64 = "0.22"
 env_logger = "0.11"
 log = "0.4"
 serde = { version = "1", features = ["derive"] }
