@@ -1637,7 +1637,7 @@ dependencies = [
 
 [[package]]
 name = "flowdrive"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "env_logger",
@@ -1657,7 +1657,7 @@ dependencies = [
 
 [[package]]
 name = "flowdrive-core"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1695,7 +1695,7 @@ dependencies = [
 
 [[package]]
 name = "flowdrive-devbridge"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "flowdrive",
  "flowdrive-core",
@@ -1709,7 +1709,7 @@ dependencies = [
 
 [[package]]
 name = "flowdrive-platform"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
