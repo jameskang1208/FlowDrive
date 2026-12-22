@@ -219,13 +219,13 @@ impl ConfigStore {
     pub fn dir(&self) -> &Path {
         &self.dir
     }
-    fn read<T: for<'de> Deserialize<'de> + Default>(&self, name: &str) -> T {
+    pub(crate) fn read<T: for<'de> Deserialize<'de> + Default>(&self, name: &str) -> T {
         std::fs::read(self.dir.join(name))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     }
-    fn write<T: Serialize>(&self, name: &str, v: &T) -> std::io::Result<()> {
+    pub(crate) fn write<T: Serialize>(&self, name: &str, v: &T) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;
         let tmp = self.dir.join(format!("{name}.tmp"));
         std::fs::write(&tmp, serde_json::to_vec_pretty(v)?)?;

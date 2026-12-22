@@ -54,6 +54,9 @@ fn main() {
         rt.spawn(async move { d.watch().await });
     }
 
+    // Like the app: the install notice goes out at start, whatever the consent.
+    rt.spawn(hub(&data).report_install_once());
+
     let server = tiny_http::Server::http(("127.0.0.1", port)).expect("bind");
     println!("FlowDrive dev bridge on http://127.0.0.1:{port}/  (data: {})", data.display());
 
@@ -110,6 +113,11 @@ fn main() {
             }
         }
     }
+}
+
+fn hub(data: &std::path::Path) -> &'static flowdrive_core::flowhub::Hub {
+    static HUB: std::sync::OnceLock<flowdrive_core::flowhub::Hub> = std::sync::OnceLock::new();
+    HUB.get_or_init(|| flowdrive_core::flowhub::Hub::new(data, env!("CARGO_PKG_VERSION")))
 }
 
 fn arg<T: serde::de::DeserializeOwned>(v: &Value, k: &str) -> Result<T, String> {
@@ -172,6 +180,20 @@ async fn dispatch(cmd: &str, a: Value, d: &Arc<Drives>, settings: &Mutex<Setting
         "secret_status" => {
             let s = d.secrets(&arg::<String>(&a, "id")?);
             to(json!({"hasPassword": !s.password.is_empty(), "hasPassphrase": !s.passphrase.is_empty()}))
+        }
+        // FlowHub: same core calls as the app. Point FLOWHUB_BASE_URL at a local fake
+        // when testing, so no install notice reaches the real count.
+        "flowhub_status" => to(hub(data).status()),
+        "flowhub_set_consent" => {
+            hub(data).set_consent(arg(&a, "on")?);
+            to(hub(data).status())
+        }
+        "flowhub_startup" => to(hub(data).check(false).await),
+        "flowhub_check" => to(hub(data).check(true).await),
+        "flowhub_skip" => to(hub(data).skip_version(&arg::<String>(&a, "version")?)),
+        // No browser hand-off from the harness; just say whether the app would open it.
+        "flowhub_open" => {
+            if flowdrive_core::flowhub::is_release_url(&arg::<String>(&a, "url")?) { Ok(Value::Null) } else { Err("not a FlowHub page".into()) }
         }
         "quit_app" => {
             d.disconnect_all().await;

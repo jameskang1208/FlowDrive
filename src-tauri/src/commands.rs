@@ -1,5 +1,6 @@
 use crate::AppState;
 use flowdrive_core::config::{DriveConfig, Secrets, Settings};
+use flowdrive_core::flowhub::{CheckResult, HubStatus};
 use flowdrive_core::s3preset::{S3Preset, PRESETS};
 use flowdrive_core::vfs::Transfer;
 use flowdrive_core::TestResult;
@@ -179,6 +180,56 @@ pub struct SecretStatus {
 pub fn secret_status(st: State<'_, AppState>, id: String) -> SecretStatus {
     let s = st.drives.secrets(&id);
     SecretStatus { has_password: !s.password.is_empty(), has_passphrase: !s.passphrase.is_empty() }
+}
+
+// ---- FlowHub: install notice + update check (flowdrive_core::flowhub) ----
+
+#[tauri::command]
+pub fn flowhub_status(st: State<'_, AppState>) -> HubStatus {
+    st.hub.status()
+}
+
+#[tauri::command]
+pub fn flowhub_set_consent(st: State<'_, AppState>, on: bool) -> HubStatus {
+    st.hub.set_consent(on);
+    st.hub.status()
+}
+
+/// Once per app start, after the user has answered the question: the automatic
+/// update check. Does nothing unless the user agreed. (The install notice is
+/// sent from `run()` at start, independent of this.)
+#[tauri::command]
+pub async fn flowhub_startup(st: State<'_, AppState>) -> R<CheckResult> {
+    let hub = st.hub.clone();
+    Ok(hub.check(false).await)
+}
+
+/// "Check for updates" pressed by the user.
+#[tauri::command]
+pub async fn flowhub_check(st: State<'_, AppState>) -> R<CheckResult> {
+    let hub = st.hub.clone();
+    Ok(hub.check(true).await)
+}
+
+#[tauri::command]
+pub fn flowhub_skip(st: State<'_, AppState>, version: String) {
+    st.hub.skip_version(&version);
+}
+
+/// Open the FlowHub page of a release in the default browser. The app never
+/// downloads or runs an installer itself.
+#[tauri::command]
+pub fn flowhub_open(url: String) -> R<()> {
+    if !flowdrive_core::flowhub::is_release_url(&url) {
+        return Err("not a FlowHub page".into());
+    }
+    #[cfg(target_os = "macos")]
+    let spawned = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(target_os = "windows")]
+    let spawned = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let spawned = std::process::Command::new("xdg-open").arg(&url).spawn();
+    spawned.map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

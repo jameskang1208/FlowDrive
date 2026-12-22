@@ -420,3 +420,8 @@ input[type="checkbox"] { accent-color: var(--accent); }
   .selbar { left: calc(50% + 32px); }
   .statusbar .keys { display: none; }
 }
+
+/* FlowHub dialogs (update check consent, new version) */
+.modal.hub .modal-body { display: flex; flex-direction: column; gap: 8px; }
+.modal.hub .modal-body p { margin: 0; }
+.hub-notes { margin: 4px 0; padding: 10px 12px; max-height: 180px; overflow: auto; white-space: pre-wrap; font: inherit; font-size: 13px; background: var(--card-2); border: 1px solid var(--line); border-radius: 9px; }
