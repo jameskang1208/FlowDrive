@@ -5,11 +5,13 @@
 //! * [`dav`]: loopback WebDAV server exposing a `DriveFs`
 //! * [`config`]: drive definitions / settings (no secrets on disk)
 //! * [`shell`]: SSH console for SFTP drives
+//! * [`flowhub`]: one-time install notice and update check (flowhub.im)
 
 pub mod backend;
 pub mod config;
 pub mod dav;
 pub mod error;
+pub mod flowhub;
 pub mod path;
 pub mod s3preset;
 pub mod shell;
