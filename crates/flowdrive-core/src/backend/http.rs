@@ -10,7 +10,10 @@ pub fn client(cfg: &DriveConfig) -> Result<reqwest::Client> {
         .connect_timeout(Duration::from_secs(10))
         .pool_idle_timeout(Duration::from_secs(60))
         .tcp_keepalive(Duration::from_secs(30))
-        .user_agent(concat!("FlowDrive/", env!("CARGO_PKG_VERSION")));
+        .user_agent(concat!("FlowDrive/", env!("CARGO_PKG_VERSION")))
+        // Drives keep the bundled root list only (as before). The system trust store is used for
+        // the FlowHub calls alone, see `flowhub::Hub::client`.
+        .tls_built_in_native_certs(false);
     b = match &cfg.proxy {
         ProxyMode::None => b.no_proxy(),
         ProxyMode::System => b, // env vars + OS proxy settings (reqwest)

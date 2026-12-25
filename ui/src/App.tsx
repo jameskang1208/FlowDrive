@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, DriveConfig, DriveView, on, PlatformInfo, SettingsView, Transfer } from "./api";
+import { api, DriveConfig, DriveView, HubStatus, on, PlatformInfo, SettingsView, Transfer, UpdateInfo } from "./api";
 import { I18n, resolveLang, translator } from "./i18n";
 import { IconDrive, IconFiles, IconSettings, IconTerminal, IconTransfer } from "./icons";
 import DriveList from "./DriveList";
@@ -8,6 +8,7 @@ import Files from "./Files";
 import Console from "./Console";
 import Transfers from "./Transfers";
 import SettingsPage from "./Settings";
+import { ConsentDialog, UpdateDialog } from "./FlowHub";
 import { applyTheme, applyZoom, loadTheme, loadZoom, stepZoom, Theme } from "./prefs";
 
 type Page = "drives" | "files" | "transfers" | "console" | "settings";
@@ -27,6 +28,9 @@ export default function App() {
   const [consoleReq, setConsoleReq] = useState<{ driveId: string; n: number } | null>(null);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const [zoom, setZoom] = useState<number>(loadZoom);
+  // FlowHub: ask once, then the update check (only when agreed).
+  const [hub, setHub] = useState<HubStatus | null>(null);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
 
   const lang = resolveLang(settings?.language ?? "auto");
   const t = useMemo(() => translator(lang), [lang]);
@@ -48,6 +52,19 @@ export default function App() {
       subs.forEach((p) => p.then((u) => u()));
     };
   }, [refresh, refreshTransfers]);
+
+  useEffect(() => {
+    api.hubStatus().then(setHub).catch(console.error);
+  }, []);
+  // Runs once the user has answered (or had answered before). Does nothing when switched off.
+  const hubAnswered = hub !== null && !hub.needsConsent;
+  useEffect(() => {
+    if (!hubAnswered) return;
+    api
+      .hubStartup()
+      .then((r) => r.kind === "update" && setUpdate(r.update))
+      .catch(console.error);
+  }, [hubAnswered]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -155,9 +172,14 @@ export default function App() {
               onTheme={setTheme}
               zoom={zoom}
               onZoom={setZoom}
+              hub={hub}
+              onHub={setHub}
+              onUpdate={setUpdate}
             />
           )}
         </main>
+        {hub?.needsConsent && <ConsentDialog onAnswer={(on) => api.hubSetConsent(on).then(setHub).catch(console.error)} />}
+        {update && !hub?.needsConsent && <UpdateDialog update={update} current={settings?.version ?? ""} onClose={() => setUpdate(null)} />}
         {wizard && (
           <DriveWizard
             info={info}

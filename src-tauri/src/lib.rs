@@ -7,6 +7,7 @@ mod tray;
 
 use drives::Drives;
 use flowdrive_core::config::{ConfigStore, Settings};
+use flowdrive_core::flowhub::Hub;
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, WindowEvent};
 
@@ -24,6 +25,8 @@ impl drives::Notifier for TauriNotifier {
 
 pub struct AppState {
     pub drives: Arc<Drives>,
+    /// FlowHub: install notice (always, once) + update check (only after the user agreed).
+    pub hub: Arc<Hub>,
     pub settings: Mutex<Settings>,
     pub quitting: std::sync::atomic::AtomicBool,
 }
@@ -45,7 +48,13 @@ pub fn run() {
             let exe = std::env::current_exe().unwrap_or_default();
             let platform = flowdrive_platform::current(&data, exe);
             let drives = Drives::new(store, platform, std::sync::Arc::new(TauriNotifier(app.handle().clone())), settings.cache_mb);
-            app.manage(AppState { drives: drives.clone(), settings: Mutex::new(settings), quitting: false.into() });
+            let hub = Arc::new(Hub::new(&data, env!("CARGO_PKG_VERSION")));
+            // Every install reports itself once, window or not (also when started at login).
+            let h = hub.clone();
+            tauri::async_runtime::spawn(async move {
+                h.report_install_once().await;
+            });
+            app.manage(AppState { drives: drives.clone(), hub, settings: Mutex::new(settings), quitting: false.into() });
 
             tray::create(app.handle())?;
             #[cfg(target_os = "macos")]
@@ -103,6 +112,12 @@ pub fn run() {
             commands::save_settings,
             commands::s3_presets,
             commands::secret_status,
+            commands::flowhub_status,
+            commands::flowhub_set_consent,
+            commands::flowhub_startup,
+            commands::flowhub_check,
+            commands::flowhub_skip,
+            commands::flowhub_open,
             commands::quit_app,
         ])
         .build(tauri::generate_context!())
