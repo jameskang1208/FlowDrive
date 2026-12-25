@@ -20,7 +20,7 @@ lru = "0.16"
 percent-encoding = "2"
 quick-xml = "0.38"
 rand = "0.9"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "macos-system-configuration"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "stream", "macos-system-configuration"] }
 russh = { version = "0.65", default-features = false, features = ["ring", "rsa", "flate2"] }
 russh-sftp = "3"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

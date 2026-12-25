@@ -221,9 +221,14 @@ impl Hub {
         }))
     }
 
+    /// Goes through the proxy the system or the environment (HTTPS_PROXY) names, like a browser.
+    /// Trusts the system certificate store on top of the bundled roots: a company proxy that
+    /// inspects TLS re-signs flowhub.im with the company's own CA, which only that store knows.
+    /// With the bundled roots alone the install notice and the update check never got out there.
     fn client(&self) -> Result<reqwest::Client, String> {
         crate::backend::tls::install_provider();
         reqwest::Client::builder()
+            .tls_built_in_native_certs(true)
             .timeout(TIMEOUT)
             .connect_timeout(TIMEOUT)
             .user_agent(format!("FlowDrive/{}", self.version))
