@@ -129,6 +129,22 @@ export interface SettingsView extends Settings {
   version: string;
 }
 
+/** FlowHub (flowhub.im): update check, only after the user agreed. (The one-time install notice is sent by the app itself at start.) */
+export interface HubStatus {
+  needsConsent: boolean;
+  enabled: boolean;
+}
+export interface UpdateInfo {
+  version: string;
+  changelog: string;
+  releaseUrl: string;
+}
+export type CheckResult =
+  | { kind: "update"; update: UpdateInfo }
+  | { kind: "upToDate" }
+  | { kind: "failed"; message: string }
+  | { kind: "disabled" };
+
 export interface S3Preset {
   id: string;
   name: string;
@@ -168,6 +184,13 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   s3Presets: () => invoke<S3Preset[]>("s3_presets"),
   secretStatus: (id: string) => invoke<{ hasPassword: boolean; hasPassphrase: boolean }>("secret_status", { id }),
+  hubStatus: () => invoke<HubStatus>("flowhub_status"),
+  hubSetConsent: (on: boolean) => invoke<HubStatus>("flowhub_set_consent", { on }),
+  /** Automatic update check; call once after the user has answered. */
+  hubStartup: () => invoke<CheckResult>("flowhub_startup"),
+  hubCheck: () => invoke<CheckResult>("flowhub_check"),
+  hubSkip: (version: string) => invoke<void>("flowhub_skip", { version }),
+  hubOpen: (url: string) => invoke<void>("flowhub_open", { url }),
   quit: () => invoke<void>("quit_app"),
 };
 

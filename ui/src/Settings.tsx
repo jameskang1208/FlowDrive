@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, PlatformInfo, Settings, SettingsView } from "./api";
+import { api, HubStatus, PlatformInfo, Settings, SettingsView, UpdateInfo } from "./api";
 import { Key, useT } from "./i18n";
 import { IconShield } from "./icons";
 import { stepZoom, Theme, ZOOMS } from "./prefs";
@@ -12,9 +12,30 @@ export default function SettingsPage(props: {
   onTheme: (t: Theme) => void;
   zoom: number;
   onZoom: (z: number) => void;
+  hub: HubStatus | null;
+  onHub: (h: HubStatus) => void;
+  onUpdate: (u: UpdateInfo) => void;
 }) {
   const t = useT();
   const [err, setErr] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [checkMsg, setCheckMsg] = useState<string | null>(null);
+
+  // Pressed by the user, so it checks even when the automatic check is off.
+  const checkNow = async () => {
+    setChecking(true);
+    setCheckMsg(null);
+    try {
+      const r = await api.hubCheck();
+      if (r.kind === "update") props.onUpdate(r.update);
+      else if (r.kind === "upToDate") setCheckMsg(t("hub.upToDate", { version: props.settings.version }));
+      else setCheckMsg(t("hub.failed"));
+    } catch {
+      setCheckMsg(t("hub.failed"));
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const update = async (patch: Partial<Settings>) => {
     const next: Settings = {
@@ -106,6 +127,31 @@ export default function SettingsPage(props: {
           </select>
         </div>
         {err && <p className="field-error">{err}</p>}
+      </section>
+
+      <div className="card-title">{t("settings.updates")}</div>
+      <section className="card settings">
+        <div className="set-row">
+          <div>
+            <span>{t("hub.setting")}</span>
+            <p className="muted small">{t("hub.setting.desc")}</p>
+          </div>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={props.hub?.enabled ?? false}
+            onChange={(e) => api.hubSetConsent(e.target.checked).then(props.onHub).catch((x) => setErr(String(x)))}
+          />
+        </div>
+        <div className="set-row">
+          <span className="muted small">{checkMsg}</span>
+          <button className="btn" disabled={checking} onClick={checkNow}>
+            {checking ? t("hub.checking") : t("hub.checkNow")}
+          </button>
+        </div>
+        <div className="set-row">
+          <p className="muted small">{t("hub.install.note")}</p>
+        </div>
       </section>
 
       <div className="card-title">{t("settings.about")}</div>

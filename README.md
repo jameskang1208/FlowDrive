@@ -55,6 +55,19 @@ NOTARY_PROFILE=<notarytool 프로필> tools/package_macos.sh
 `NOTARY_PROFILE` 없이 실행하면 서명만 하고 공증은 건너뜁니다. 프로필은 한 번만 만들면 됩니다:
 `xcrun notarytool store-credentials <프로필> --apple-id <Apple ID> --team-id <팀 ID>`.
 
+FlowHub 에 새 버전 올리기(버전 맞추기 → 빌드·서명·공증 → 업로드 → 공개)를 한 번에:
+
+```bash
+NOTARY_PROFILE=<notarytool 프로필> tools/release.sh 0.3.0 --notes-file notes.md --publish
+```
+
+`--publish` 를 빼면 저장만 하고 공개하지 않습니다. `--dry-run` 은 아무것도 바꾸지 않고 할 일만 보여 줍니다.
+Windows 설치 파일은 Windows PC 에서 `tools\package_windows.ps1` 로 만든 뒤 `--win <setup.exe>` 로 함께 올립니다
+(FlowHub 는 한 버전의 파일을 한 번에 받습니다). FlowHub CLI 와 토큰은 `flowhub-upload` 스킬의 것을 씁니다.
+
+앱은 처음 실행할 때 FlowHub(flowhub.im)에 설치 사실을 한 번 알리고(항상), 사용자가 켠 경우에만 업데이트를 확인합니다
+(`crates/flowdrive-core/src/flowhub.rs`). 보내는 값은 제품 이름·버전·OS·CPU 뿐입니다.
+
 아이콘 다시 만들기:
 
 ```bash
