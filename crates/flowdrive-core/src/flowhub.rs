@@ -5,7 +5,8 @@
 //!   user answered about update checks (owner's decision, 2026-12-22). It is
 //!   remembered in `flowhub.json`; a failed attempt is retried on the next
 //!   start. Settings tells the user about it.
-//! * Update checks are sent only after the user has said yes (`consent`).
+//! * Update checks are on by default and never asked about; they stop only when the user turns them
+//!   off in settings (`consent == Some(false)`).
 //!   The manual "check now" is the one exception — the user pressed it.
 //! * What is sent: product slug, app version, OS, CPU. Never a device or
 //!   user id, a path or a file name.
@@ -109,7 +110,7 @@ impl Hub {
 
     pub fn status(&self) -> HubStatus {
         let s = self.state.lock().unwrap();
-        HubStatus { needs_consent: s.consent.is_none(), enabled: s.consent == Some(true) }
+        HubStatus { needs_consent: false, enabled: s.consent != Some(false) }
     }
 
     pub fn state(&self) -> HubState {
@@ -168,7 +169,7 @@ impl Hub {
     pub async fn check(&self, manual: bool) -> CheckResult {
         let st = self.state();
         if !manual {
-            if st.consent != Some(true) {
+            if st.consent == Some(false) {
                 return CheckResult::Disabled;
             }
             if st.last_checked_at.is_some_and(|t| now().saturating_sub(t) < AUTO_INTERVAL_SECS) {
@@ -379,16 +380,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn no_update_check_before_consent() {
+    async fn checks_by_default_without_an_answer() {
         let (base, fake) = serve().await;
         let dir = tempfile::tempdir().unwrap();
         let hub = Hub::with_base(dir.path(), "0.1.0", "flowdrive", &base);
-        assert!(hub.status().needs_consent);
-        assert_eq!(hub.check(false).await, CheckResult::Disabled);
+        assert_ne!(hub.check(false).await, CheckResult::Disabled);
+        assert!(!fake.requests.lock().unwrap().is_empty(), "the check goes out without asking first");
+    }
+
+    #[tokio::test]
+    async fn no_update_check_once_turned_off() {
+        let (base, fake) = serve().await;
+        let dir = tempfile::tempdir().unwrap();
+        let hub = Hub::with_base(dir.path(), "0.1.0", "flowdrive", &base);
+        assert!(hub.status().enabled, "on by default");
+        assert!(!hub.status().needs_consent, "never asks");
         hub.set_consent(false);
         assert_eq!(hub.check(false).await, CheckResult::Disabled);
         assert!(fake.requests.lock().unwrap().is_empty());
-        assert!(!Hub::with_base(dir.path(), "0.1.0", "flowdrive", &base).status().needs_consent, "the answer is kept on disk");
+        assert!(!Hub::with_base(dir.path(), "0.1.0", "flowdrive", &base).status().enabled, "the answer is kept on disk");
     }
 
     #[tokio::test]
@@ -402,7 +412,7 @@ mod tests {
             }
             assert!(hub.report_install_once().await, "consent = {answer:?}");
             assert_eq!(fake.requests.lock().unwrap().len(), 1);
-            assert_eq!(hub.status().needs_consent, answer.is_none(), "the notice does not answer the question");
+            assert_eq!(hub.status().enabled, answer != Some(false), "the notice does not change the setting");
         }
     }
 
