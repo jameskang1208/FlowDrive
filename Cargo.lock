@@ -1637,7 +1637,7 @@ dependencies = [
 
 [[package]]
 name = "flowdrive"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "base64 0.22.1",
  "env_logger",
@@ -1657,7 +1657,7 @@ dependencies = [
 
 [[package]]
 name = "flowdrive-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1695,7 +1695,7 @@ dependencies = [
 
 [[package]]
 name = "flowdrive-devbridge"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "flowdrive",
  "flowdrive-core",
@@ -1709,7 +1709,7 @@ dependencies = [
 
 [[package]]
 name = "flowdrive-platform"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3671,10 +3671,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "paste"
-version = "1.0.15"
+name = "pastey"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "pbkdf2"
@@ -7075,13 +7075,13 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "winfsp"
-version = "0.13.2+winfsp-2.1"
+version = "0.13.3+winfsp-2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e16efc519e33f1455ad9b2f3f73ba4d153f6f28f52eafc4c02e88ab928c5d9ba"
+checksum = "ab763d812d25be5ff6538bb8fa54339b5a210f5f2c26dfb589760563ee77d1d6"
 dependencies = [
  "bytemuck",
  "parking_lot",
- "paste",
+ "pastey",
  "static_assertions",
  "thiserror 2.0.21",
  "widestring",
@@ -7091,9 +7091,9 @@ dependencies = [
 
 [[package]]
 name = "winfsp-sys"
-version = "0.12.1+winfsp-2.1"
+version = "0.12.2+winfsp-2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d42acc30c105f8d33507f556398237c738b681271c775a3b94eefd29d2b8c77e"
+checksum = "ccbd5e0f3ca3a2e672a38993120c825247360be56d5592e122f02dbe17595f3a"
 dependencies = [
  "bindgen",
 ]

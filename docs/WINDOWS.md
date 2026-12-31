@@ -33,7 +33,7 @@ Windows 에서 새로 할 일은 **드라이브 문자 마운트(WinFsp)** 하�
 | 비밀 저장 (DPAPI 파일) | 작성만 함, **컴파일 안 해 봄** | `crates/flowdrive-platform/src/windows/mod.rs` `Dpapi` |
 | 자동 시작 (HKCU Run 키) | 작성만 함, **컴파일 안 해 봄** | 같은 파일 `RunKey` |
 | 빈 드라이브 문자 목록 | 작성만 함 | 같은 파일 `free_letters()` |
-| **드라이브 문자 마운트 (WinFsp)** | **미구현** — 지금은 오류를 돌려줌 | 같은 파일 `WinFspMounter` |
+| **드라이브 문자 마운트 (WinFsp)** | 구현됨 (`winfsp_fs.rs`) | 같은 파일 `WinFspMounter` |
 | 설치 파일 (NSIS) | 설정만 있음 (`installMode: currentUser`, 한/영) | `src-tauri/tauri.conf.json` |
 
 구조 (Windows 에서 손댈 곳은 굵게):
@@ -515,10 +515,17 @@ WinFsp 는 커널 드라이버라 **관리자 권한으로 한 번** 설치해�
 
 - 앱도 연결할 때 `winfsp_init()` 실패를 잡아 "WinFsp 가 필요합니다 — 설치" 안내를 보여 줘야 합니다(설치를 건너뛴 사용자용).
 
-### 9.3 라이선스 (배포 전 결정 필요)
+### 9.3 라이선스
 
-WinFsp 는 **GPLv3 + FLOSS 예외** 또는 **상용 라이선스**입니다. 비공개 앱에 WinFsp 를 동봉·배포하려면 상용 라이선스가 필요할 수 있습니다
-어느 쪽으로 갈지 정한 뒤 `THIRD-PARTY-NOTICES.txt` 를 설치 폴더에 넣으세요.
+FlowDrive 는 MIT 로 소스를 공개하고, WinFsp 는 **GPLv3 의 FLOSS 예외**로 사용합니다(원문: `licenses/WinFsp-License.txt`). 지켜야 할 조건:
+
+- FlowDrive 소스를 오픈소스 라이선스로 공개 상태로 유지합니다.
+- 앱 설정 화면과 사용자 문서에서 WinFsp 저작권 문구와 저장소 링크를 지우지 않습니다.
+- WinFsp 프로젝트가 배포한 MSI 를 수정하지 않고 동봉합니다.
+- 비공개 소프트웨어와 연결하거나 묶어서 배포하지 않습니다.
+- Rust 크레이트 `winfsp` 는 0.13.3 이상(LGPL-3.0)을 씁니다. 0.13.2 이하는 GPL-3.0 입니다.
+
+`THIRD-PARTY-NOTICES.txt` 는 `python3 tools/gen_notices.py` 로 만들고 설치 폴더에 함께 들어갑니다.
 
 ### 9.4 코드 서명
 

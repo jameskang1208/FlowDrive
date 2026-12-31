@@ -118,6 +118,7 @@ pub fn run() {
             commands::flowhub_check,
             commands::flowhub_skip,
             commands::flowhub_open,
+            commands::open_project_page,
             commands::quit_app,
         ])
         .build(tauri::generate_context!())

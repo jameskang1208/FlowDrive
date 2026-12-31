@@ -191,6 +191,7 @@ export const api = {
   hubCheck: () => invoke<CheckResult>("flowhub_check"),
   hubSkip: (version: string) => invoke<void>("flowhub_skip", { version }),
   hubOpen: (url: string) => invoke<void>("flowhub_open", { url }),
+  openProjectPage: (page: "source" | "winfsp") => invoke<void>("open_project_page", { page }),
   quit: () => invoke<void>("quit_app"),
 };
 

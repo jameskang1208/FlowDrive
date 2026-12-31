@@ -174,6 +174,20 @@ export default function SettingsPage(props: {
           {t("settings.quit")}
         </button>
       </section>
+
+      <section className="card licenses">
+        <strong>{t("settings.licenses")}</strong>
+        <p className="muted small">{t("settings.licenses.desc")}</p>
+        <button className="link" onClick={() => api.openProjectPage("source").catch((x) => setErr(String(x)))}>
+          https://github.com/jameskang1208/FlowDrive
+        </button>
+        {/* Required by WinFsp's FLOSS exception: this notice and link must stay in the UI. */}
+        <p className="muted small">{t("settings.licenses.winfsp")}</p>
+        <p className="small">WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos</p>
+        <button className="link" onClick={() => api.openProjectPage("winfsp").catch((x) => setErr(String(x)))}>
+          https://github.com/winfsp/winfsp
+        </button>
+      </section>
     </div>
   );
 }
