@@ -13,7 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [target.'cfg(windows)'.build-dependencies]
-winfsp = { version = "0.13", default-features = false, features = ["delayload"] }
+winfsp = { version = "0.13.3", default-features = false, features = ["delayload"] }
 
 [dependencies]
 flowdrive-core = { path = "../crates/flowdrive-core" }

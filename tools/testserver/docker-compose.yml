@@ -19,10 +19,9 @@ services:
     ports: ["127.0.0.1:24021:2121", "127.0.0.1:24100-24109:24100-24109"]
     volumes: ["./data/ftp:/data"]
   s3:
-    image: minio/minio:latest
-    command: server /data --address :9000
+    # minio/minio is no longer pullable; this is Bitnami's frozen copy (tests only).
+    image: bitnamilegacy/minio:latest
     environment:
       MINIO_ROOT_USER: testkey
       MINIO_ROOT_PASSWORD: testsecret
     ports: ["127.0.0.1:24900:9000"]
-    volumes: ["./data/s3:/data"]

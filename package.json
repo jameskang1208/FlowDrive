@@ -1,7 +1,8 @@
 {
   "name": "flowdrive",
   "private": true,
-  "version": "0.3.3",
+  "license": "MIT",
+  "version": "0.3.4",
   "type": "module",
   "scripts": {
     "dev": "vite --config ui/vite.config.ts",

@@ -223,12 +223,26 @@ pub fn flowhub_open(url: String) -> R<()> {
     if !flowdrive_core::flowhub::is_release_url(&url) {
         return Err("not a FlowHub page".into());
     }
+    open_in_browser(&url)
+}
+
+/// Pages named in Settings > About (fixed list: the UI cannot open arbitrary URLs).
+#[tauri::command]
+pub fn open_project_page(page: String) -> R<()> {
+    match page.as_str() {
+        "source" => open_in_browser("https://github.com/jameskang1208/FlowDrive"),
+        "winfsp" => open_in_browser("https://github.com/winfsp/winfsp"),
+        _ => Err("unknown page".into()),
+    }
+}
+
+fn open_in_browser(url: &str) -> R<()> {
     #[cfg(target_os = "macos")]
-    let spawned = std::process::Command::new("open").arg(&url).spawn();
+    let spawned = std::process::Command::new("open").arg(url).spawn();
     #[cfg(target_os = "windows")]
-    let spawned = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &url]).spawn();
+    let spawned = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).spawn();
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let spawned = std::process::Command::new("xdg-open").arg(&url).spawn();
+    let spawned = std::process::Command::new("xdg-open").arg(url).spawn();
     spawned.map(|_| ()).map_err(|e| e.to_string())
 }
 

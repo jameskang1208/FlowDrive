@@ -1,7 +1,7 @@
 # FlowDrive
 
 SFTP · WebDAV · FTP/FTPS · S3 호환 저장소를 **로컬 드라이브처럼** 연결하는 트레이(메뉴 막대) 앱.
-Windows · macOS 지원 — 1단계 macOS 완료, 2단계 Windows(WinFsp 마운터) 예정 → [Windows 구현 · 빌드 가이드](docs/WINDOWS.md).
+Windows · macOS 지원 — Windows 빌드는 [Windows 구현 · 빌드 가이드](docs/WINDOWS.md) 참고.
 
 - 내려받지 않고 사용: 1 MiB 블록 캐시 + 순차 읽기 선행 읽기 → 큰 동영상도 받으면서 재생
 - 백그라운드 업로드: 저장은 즉시 끝나고 업로드는 큐에서 처리 (전송 화면에서 확인)
@@ -29,7 +29,7 @@ Windows · macOS 지원 — 1단계 macOS 완료, 2단계 Windows(WinFsp 마운�
 crates/flowdrive-core       OS 무관 공통 모듈: 백엔드, VFS(캐시·업로드 큐·재연결), 루프백 WebDAV 서버, 설정
 crates/flowdrive-platform   환경 의존 부분만: SecretStore · Mounter · Autostart · reveal
   ├ src/macos               키체인, NetFS/mount_webdav 마운트, LaunchAgent
-  └ src/windows             DPAPI, Run 키, (WinFsp 마운터: 2단계)
+  └ src/windows             DPAPI, Run 키, WinFsp 마운터
 src-tauri                   앱 셸(공통): 명령, 트레이, 드라이브 수명주기
 ui                          공통 UI (React + TypeScript)
 tools/testserver            검증용 SFTP/WebDAV/FTP/S3 서버 (Docker)
@@ -101,3 +101,12 @@ macOS 실제 마운트 E2E (`sftp` | `webdav` | `ftp` | `s3`):
 ```bash
 cargo run -p flowdrive-platform --example mount_e2e -- sftp
 ```
+
+## 라이선스
+
+FlowDrive 는 [MIT 라이선스](LICENSE) 오픈소스입니다. 구성 요소의 라이선스는 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)에 있습니다
+(의존성을 바꾸면 `python3 tools/gen_notices.py` 로 다시 만듭니다).
+
+Windows 판은 WinFsp 를 사용하고 수정하지 않은 WinFsp 설치 파일을 함께 배포합니다(GPLv3 의 FLOSS 예외):
+
+> WinFsp - Windows File System Proxy, Copyright (C) Bill Zissimopoulos — https://github.com/winfsp/winfsp

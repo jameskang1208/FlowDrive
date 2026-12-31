@@ -10,4 +10,5 @@ winget download --id WinFsp.WinFsp --download-directory $env:TEMP\winfsp
 Copy-Item (Get-ChildItem $env:TEMP\winfsp\*.msi | Select-Object -First 1).FullName src-tauri\windows\winfsp.msi
 ```
 
-Licence: WinFsp is GPLv3 with a FLOSS exception, or commercial. Decide before shipping (docs/WINDOWS.md 9.3).
+Licence: WinFsp is used under the FLOSS exception to its GPLv3 (docs/WINDOWS.md 9.3). Bundle only the
+unmodified MSI released by the WinFsp project.

@@ -22,10 +22,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 winreg = "0.56"
 unicode-normalization = "0.1"
 # WinFsp drive-letter mounting (delay-loaded: the app starts without WinFsp installed).
-winfsp = { version = "0.13", default-features = false, features = ["delayload", "windows-61"] }
+winfsp = { version = "0.13.3", default-features = false, features = ["delayload", "windows-61"] }
 
 [target.'cfg(windows)'.build-dependencies]
-winfsp = { version = "0.13", default-features = false, features = ["delayload"] }
+winfsp = { version = "0.13.3", default-features = false, features = ["delayload"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

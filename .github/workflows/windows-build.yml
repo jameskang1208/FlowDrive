@@ -1,0 +1,90 @@
+name: windows-build
+
+# Tests FlowDrive on Windows (including real WinFsp mounts) and builds the NSIS
+# installer (x64), kept as a workflow artifact. Nothing is published from here.
+# The installer is unsigned unless a certificate is configured (docs/WINDOWS.md 9.4).
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ci/windows-*"]
+
+permissions:
+  contents: read
+
+env:
+  # The official WinFsp 2.1 installer; it is bundled unmodified (docs/WINDOWS.md 9.3).
+  WINFSP_TAG: v2.1
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install WinFsp and rclone
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:WINFSP_TAG --repo winfsp/winfsp --pattern "winfsp-*.msi" --dir $env:RUNNER_TEMP\winfsp
+          $msi = Get-ChildItem $env:RUNNER_TEMP\winfsp -Filter *.msi | Select-Object -First 1
+          if (-not $msi) { throw "WinFsp MSI not downloaded" }
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn INSTALLLEVEL=1000" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "WinFsp install failed: $($p.ExitCode)" }
+          choco install rclone -y --no-progress
+      - name: Tests
+        run: cargo test --locked -p flowdrive-core -p flowdrive-platform
+      - name: Mount E2E (WinFsp drive letters)
+        shell: pwsh
+        run: |
+          cargo build --locked -p flowdrive-platform --example mount_e2e_win
+          if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          $servers = @{ sftp = "24022"; webdav = "24080"; ftp = "24021" }
+          foreach ($k in $servers.Keys) {
+            $dir = "$env:RUNNER_TEMP\srv-$k"; New-Item -ItemType Directory -Force $dir | Out-Null
+            Start-Process rclone -ArgumentList "serve $k `"$dir`" --addr 127.0.0.1:$($servers[$k]) --user test --pass test --dir-cache-time 0s" -WindowStyle Hidden
+          }
+          Start-Sleep 5
+          $failed = @()
+          foreach ($k in "sftp", "webdav", "ftp") {
+            Write-Host "=== $k"
+            & target\debug\examples\mount_e2e_win.exe $k
+            if ($LASTEXITCODE -ne 0) { $failed += $k }
+          }
+          if ($failed) { throw "mount E2E failed: $failed" }
+
+  nsis:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g pnpm@11.1.2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: WinFsp MSI to bundle
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:WINFSP_TAG --repo winfsp/winfsp --pattern "winfsp-*.msi" --dir $env:RUNNER_TEMP\winfsp
+          $msi = Get-ChildItem $env:RUNNER_TEMP\winfsp -Filter *.msi | Select-Object -First 1
+          if (-not $msi) { throw "WinFsp MSI not downloaded" }
+          $sig = Get-AuthenticodeSignature $msi.FullName
+          Write-Host "$($msi.Name): $($sig.Status) $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid") { throw "WinFsp MSI signature is not valid" }
+          Copy-Item $msi.FullName src-tauri\windows\winfsp.msi
+      - name: Package
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File tools\package_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FlowDrive-windows-x64
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/*-setup.exe.sha256
+          if-no-files-found: error
